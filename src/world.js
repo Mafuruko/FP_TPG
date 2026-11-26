@@ -5,7 +5,8 @@ import { initializeDolphin, updateDolphin } from './dolphin.js';
 import { fishAnimations, initializeFish, updateFish, updateFishParticles } from './fish.js';
 import { recordGroundTravel, resolveVillagerSpacing, updateGroundParticles, villagerGroundTuning } from './ground.js';
 import { initializeLandWildlife, landWildlifeTuning, updateLandWildlife } from './land-wildlife.js';
-import { findRoute, sameTile, tileToWorld, walkable, worldToTile } from './geometry.js';
+import { findRoute, neighbors, sameTile, tileToWorld, walkable, worldToTile } from './geometry.js';
+import { buildingRequirement, economy, tileDistance } from './progression.js';
 import { villagerWorkTuning } from './villagers.js';
 import { sourceCapacity } from './survival.js';
 import { initializeTurtle, updateShoreRipples, updateTurtle } from './turtle.js';
@@ -337,30 +338,130 @@ export function updateIslandPreview(world, elapsed) {
   updateWildlife(world, elapsed);
 }
 
-export function previewPlacement(world, definition, origin) {
+const placementCache = new WeakMap();
+const tileKey = ({ x, y }) => `${x},${y}`;
+
+export function buildingPoints(world, site, state = site.state) {
+  const asset = world.assets.registry.get(`building:${site.type}_${state}`);
+  const angles = ['up', 'right', 'down', 'left'];
+  return asset.metadata.interactionPoints.map(point => {
+    const rotation = site.rotation || 0;
+    return {
+      ...point, ...buildingTile(site, asset, point.x, point.y),
+      facing: angles[(angles.indexOf(point.facing) + rotation) % 4] || point.facing,
+      ...(point.waterTarget && { waterTarget: buildingTile(site, asset, point.waterTarget.x, point.waterTarget.y) }),
+    };
+  });
+}
+
+export function buildingTile(site, asset, x, y) {
+  const { width, height } = asset.footprint;
+  const [dx, dy] = [[x, y], [height - 1 - y, x], [width - 1 - x, height - 1 - y], [y, width - 1 - x]][site.rotation || 0];
+  return { x: site.tile.x + dx, y: site.tile.y + dy };
+}
+
+export function buildingDimensions(site, asset) {
+  const { width, height } = asset.footprint;
+  return site.rotation % 2 ? { width: height, height: width } : asset.footprint;
+}
+
+function connectedTiles(grid, starts) {
+  const points = starts.filter(point => walkable(grid, point));
+  const reached = new Set(points.map(tileKey));
+  for (let i = 0; i < points.length; i++) {
+    const { x, y } = points[i];
+    for (const offset of neighbors) {
+      const point = { x: x + offset.x, y: y + offset.y };
+      const key = tileKey(point);
+      if (!walkable(grid, point) || reached.has(key)) continue;
+      reached.add(key);
+      points.push(point);
+    }
+  }
+  return reached;
+}
+
+export function previewPlacement(world, definition, origin, rotation) {
   const asset = definition?.states.ghost;
   if (!asset) return null;
+  const dock = definition.type === 'fishing_dock';
+  if (dock && rotation === undefined) {
+    const options = [0, 1, 2, 3].map(angle => previewPlacement(world, definition, origin, angle));
+    return options.find(option => option.allowed) || options.sort((a, b) =>
+      a.tiles.filter(tile => tile.blocked).length - b.tiles.filter(tile => tile.blocked).length)[0];
+  }
+  const { map, state } = world;
+  let cache = placementCache.get(world);
+  if (!cache || cache.collision !== world.collision) {
+    const protectedTiles = new Set([
+      ...map.bridge.footprint, ...map.fishingSpots.map(spot => spot.standPosition),
+      ...map.objects.filter(object => object.layer === 'landmarks' || object.resource?.type === 'stone')
+        .flatMap(object => object.interactionPoints || []),
+      ...map.farmingZones.flatMap(zone => zone.tiles.map(([x, y]) => ({ x, y }))),
+    ].map(tileKey));
+    cache = { collision: world.collision, protectedTiles, results: new Map() };
+    placementCache.set(world, cache);
+  }
+  const issue = buildingRequirement(state, definition.type);
+  const cacheKey = definition.type + ':' + tileKey(origin) + ':' + (rotation || 0);
+  if (!issue && cache.results.has(cacheKey)) return cache.results.get(cacheKey);
   const { width, height } = asset.footprint;
-  const zone = world.map.buildingZones.find(entry => entry.allowedBuildingTypes.includes(definition.type));
+  const site = { type: definition.type, tile: origin, state: 'foundation', rotation: rotation || 0 };
   const tiles = [];
   for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) tiles.push({ x: origin.x + x, y: origin.y + y });
-  }
-  const allowed = Boolean(zone) && tiles.every(tile => {
-    if (world.state.buildings.some(building => {
-      const footprint = world.assets.registry.get(`building:${building.type}_${building.state}`).footprint;
-      return tile.x >= building.tile.x && tile.y >= building.tile.y
-        && tile.x < building.tile.x + footprint.width && tile.y < building.tile.y + footprint.height;
-    })) return false;
-    const local = [tile.x - origin.x, tile.y - origin.y];
-    if (asset.metadata.requiredWaterTiles?.some(([x, y]) => x === local[0] && y === local[1])) {
-      return Boolean(world.map.waterBodyGrid[tile.y]?.[tile.x])
-        && !world.map.objects.some(object => object.blocksBuilding && tile.x >= object.tile.x
-          && tile.x < object.tile.x + object.footprint.width && tile.y <= object.tile.y
-          && tile.y > object.tile.y - object.footprint.height);
+    for (let x = 0; x < width; x++) {
+      const tile = buildingTile(site, asset, x, y);
+      const terrain = map.terrainGrid[tile.y]?.[tile.x];
+      const overlap = state.buildings.some(building => {
+        const footprint = buildingDimensions(building, world.assets.registry.get(`building:${building.type}_${building.state}`));
+        return tile.x >= building.tile.x && tile.y >= building.tile.y
+          && tile.x < building.tile.x + footprint.width && tile.y < building.tile.y + footprint.height;
+      });
+      const used = !dock || y === 0 || x === 2;
+      const water = map.waterBodyGrid[tile.y]?.[tile.x];
+      const blocked = overlap ? 'Overlaps another building.'
+        : used && (cache.protectedTiles.has(tileKey(tile)) || map.tileVisualGrid[tile.y]?.[tile.x] === 'dirt_path')
+          ? 'Keep paths, landmarks, fishing access, and farmland clear.'
+          : dock && !used ? !terrain || (water !== 'ocean_001' && !walkable(world.collision, tile)) ? 'The dock needs a clear shoreline.' : null
+          : dock && y < 2 ? water === 'ocean_001' ? null : 'The dock must extend over coastal water.'
+            : !terrain || !(dock ? ['grass', 'dirt', 'sand'] : ['grass', 'dirt']).includes(terrain)
+              ? dock ? 'The dock needs a clear land connection on its south side.' : 'Use clear grass or dirt.'
+              : !walkable(world.collision, tile) ? 'Blocked by terrain or a map object.' : null;
+      tiles.push({ ...tile, blocked });
     }
-    return walkable(world.collision, tile) && zone.tiles.some(([x, y]) => sameTile(tile, { x, y }))
-      && (!asset.placement.terrain || asset.placement.terrain.includes(world.map.terrainGrid[tile.y][tile.x]));
-  });
-  return { asset, origin, tiles, allowed };
+  }
+  const entrances = definition.states.foundation ? buildingPoints(world, site) : [];
+  let reason = issue || tiles.find(tile => tile.blocked)?.blocked;
+  if (!reason && definition.type === 'farm_building'
+    && !state.crops?.some(crop => tileDistance(crop.tile, origin) <= economy.farmRange)) reason = 'Build within 12 tiles of the farm plots.';
+  if (!reason) {
+    const camp = map.objects.find(object => object.type === 'campfire_site');
+    const roots = [...map.villagerSpawns, ...(camp?.interactionPoints || [])].filter(point => walkable(world.collision, point));
+    const start = roots[0];
+    cache.reached ??= connectedTiles(world.collision, start ? [start] : []);
+    const blocked = new Set(definition.states.foundation.metadata.collisionTiles.map(([x, y]) => tileKey(buildingTile(site, asset, x, y))));
+    const trial = world.collision.map(row => row.slice());
+    for (const tile of tiles) if (blocked.has(tileKey(tile))) trial[tile.y][tile.x] = 1;
+    const root = roots.find(point => walkable(trial, point) && cache.reached.has(tileKey(point)));
+    const reachable = connectedTiles(trial, root ? [root] : []);
+    for (const door of entrances) door.reachable = reachable.has(tileKey(door));
+    if (!entrances.some(point => reachable.has(tileKey(point)))) reason = 'Leave a reachable land entrance.';
+    else if ([...cache.reached].some(key => !reachable.has(key) && !blocked.has(key))) reason = 'This would cut off an existing route.';
+    if (!reason && dock && !buildingPoints(world, site, 'completed').some(point =>
+      map.waterBodyGrid[point.waterTarget.y]?.[point.waterTarget.x] === 'ocean_001')) reason = 'Leave open coastal water along the dock edge.';
+  }
+  const result = { asset, origin, tiles, entrances, rotation: site.rotation, allowed: !reason, reason };
+  if (!issue) {
+    if (cache.results.size >= 128) cache.results.clear();
+    cache.results.set(cacheKey, result);
+  }
+  return result;
+}
+
+export function suggestPlacement(world, definition, tile) {
+  const exact = previewPlacement(world, definition, tile);
+  if (!exact || exact.allowed || buildingRequirement(world.state, definition.type)) return exact;
+  const alternatives = neighbors.map(offset => previewPlacement(world, definition, { x: tile.x + offset.x, y: tile.y + offset.y }));
+  const nearby = alternatives.find(preview => preview?.allowed);
+  return nearby ? { ...nearby, snapped: true } : exact;
 }

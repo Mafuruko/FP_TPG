@@ -2,8 +2,8 @@ import { describeInteraction } from './assets.js';
 import { CLOCK_CONFIG, sampleWeather, timePeriod, weatherId, weatherProfiles } from './climate.js';
 import { tileToWorld, walkable, worldToTile } from './geometry.js';
 import { debugOptions, svgUrl } from './render.js';
-import { abilities } from './world.js';
-import { construction, costLabel, landmarks, researchProjects } from './progression.js';
+import { abilities, buildingPoints } from './world.js';
+import { buildingRequirement, buildingRules, construction, costLabel, economy, landmarks, nearbyBuilding, researchProjects } from './progression.js';
 import { needStatus, quirkBenefits, recolorSvgToGold, skillBenefits, skillProgress,
   villagerPortraitExpression, villagerQuirks, villagerSkills } from './villagers.js';
 import { bindSmartTooltips } from './tooltips.js';
@@ -25,12 +25,12 @@ const names = {
   villagers: 'Villagers', buildings: 'Buildings', research: 'Research',
   collection: 'Collection Book', settings: 'Settings', save: 'Save & Load',
   achievements: 'Achievements', notifications: 'Notifications & Events', pause: 'Paused', journal: 'Island Journal',
-  guide: 'Field Guide', family: 'Family House', memorial: 'Island Memorial',
+  guide: 'Field Guide', family: 'Family House', memorial: 'Island Memorial', 'building-detail': 'Building', farm: 'Farm Plots',
 };
 const panelIcons = {
   villagers: 'villagers', buildings: 'build', research: 'research', collection: 'book',
   settings: 'gear', save: 'save', achievements: 'trophy', notifications: 'info', pause: 'pause', journal: 'book',
-  guide: 'curious', family: 'love', memorial: 'info',
+  guide: 'curious', family: 'love', memorial: 'info', 'building-detail': 'build', farm: 'work',
 };
 const researchIcons = {
   heal: 'health', farm: 'hunger', fish: 'discovery', advanced_construction: 'build', ancient_knowledge: 'knowledge',
@@ -103,6 +103,7 @@ export function createUI(world, view, actions) {
   const { preferences } = actions;
   let menu = null;
   let memorialId;
+  let activeSiteId;
   let familyReadiness = '';
   let collectionDetail = null;
   let collectionTab = 'seashell';
@@ -501,6 +502,7 @@ export function createUI(world, view, actions) {
     const asset = definition.states[buildingState];
     const cost = construction[definition.type];
     const canAfford = cost ? world.resources.canAfford(cost) : false;
+    const lock = buildingRequirement(state, definition.type);
 
     const sitesPerPage = 4;
     const totalSitePages = Math.max(1, Math.ceil(state.buildings.length / sitesPerPage));
@@ -522,27 +524,90 @@ export function createUI(world, view, actions) {
             <h3>${escape(definition.name)}</h3>
             <span class="compact-chip">${asset.footprint.width}×${asset.footprint.height}</span>
           </div>
-          <p class="compact-desc">${escape(asset.metadata.purpose)}</p>
-          <div class="bld-state-pills">${stateKeys.map(key =>
+          <p class="compact-desc">${escape(buildingRules[definition.type]?.effect || 'Restore this landmark on the island.')}</p>
+          ${definition.type === 'fishing_dock' ? '<p class="compact-desc">Coast only. The preview turns the pier toward open water.</p>'
+            : definition.type === 'farm_building' ? '<p class="compact-desc">Place within 12 tiles of the farm plots.</p>' : ''}
+          ${buildingFilter === 'all' ? `<div class="bld-state-pills">${stateKeys.map(key =>
             `<button type="button" class="state-chip ${key === buildingState ? 'is-active' : ''}" data-act="bld-state" data-arg="${key}">${escape(key)}</button>`).join('')}</div>
+          ` : ''}
         </div>
       </div>
       <div class="bld-card-foot">
-        <span class="compact-cost ${cost && !canAfford ? 'is-short' : ''}">${cost ? costLabel(cost) : 'Gallery preview only'}</span>
-        ${cost ? `<button class="gu-btn ${canAfford ? 'p' : 's'} compact-cta" type="button" data-placement="${definition.type}">${ic('build', 14)} Place</button>` : ''}
+        <span class="compact-cost ${cost && !canAfford ? 'is-short' : ''}">${cost ? costLabel(cost) : 'Fixed landmark'}</span>
+        ${cost && !lock ? `<button class="gu-btn ${canAfford ? 'p' : 's'} compact-cta" type="button" data-placement="${definition.type}">${ic('build', 14)} Place</button>` : ''}
       </div>
+      ${cost && lock ? `<p class="compact-desc">${escape(lock)}</p>` : ''}
+      ${definition.type === 'farm_building' && state.crops.length ? btn('Manage plots', { v: 's', act: 'open', arg: 'farm' }) : ''}
     </div>
     <div class="bld-picker-grid">${list.map(b => `
       <button type="button" class="gu-btn ${b.type === definition.type ? 'g' : 's'} bld-pick-btn" data-act="bld-select" data-arg="${b.type}">
         <span class="bld-pick-name">${escape(b.name)}</span>
-        ${construction[b.type] ? `<small class="bld-pick-tag">${construction[b.type].wood}W · ${construction[b.type].stone}S</small>` : '<small class="bld-pick-tag">View</small>'}
+        ${construction[b.type] ? `<small class="bld-pick-tag">${buildingRequirement(state, b.type) ? 'Locked' : `${construction[b.type].wood}W · ${construction[b.type].stone}S`}</small>` : '<small class="bld-pick-tag">Landmark</small>'}
       </button>`).join('')}</div>
     ${state.buildings.length ? `<div class="compact-section-head">Active sites</div>
       <div class="site-pills">${siteSlice.map(site => {
         const name = assets.buildings.find(b => b.type === site.type)?.name || site.type;
         const pct = site.progress * 25;
-        return `<div class="site-pill ${pct === 100 ? 'is-done' : ''}"><span>${escape(name)}</span><b>${pct}%</b></div>`;
+        return `<button type="button" class="gu-btn s site-pill ${pct === 100 ? 'is-done' : ''}" data-act="open-site" data-arg="${site.id}"><span>${escape(name)}</span><b>${pct}%</b></button>`;
       }).join('')}</div>${renderPager(buildingSitePage, totalSitePages, 'bld-site-page')}` : ''}`;
+  }
+
+  function farmControls() {
+    if (!state.crops.length) return '<p>Restore the freshwater spring to prepare the farm plots.</p>';
+    return `<p class="compact-desc">Changes apply on the next planting.</p><div class="plot-list">${state.crops.map((crop, index) => {
+      const plan = crop.plannedCrop || crop.cropType;
+      const served = nearbyBuilding(state, 'farm_building', crop.tile, economy.farmRange);
+      const stage = crop.stage === 3 ? 'Ready to harvest' : crop.stage === 0 ? 'Ready to plant'
+        : crop.growthAt > state.time.seconds ? 'Growing' : 'Ready to tend';
+      return `<label class="plot-choice"><span><b>Plot ${index + 1}</b><small>${stage}${served ? ' · Farm support' : ''}</small></span>
+        <select class="gu-in" data-crop-plan="${crop.id}" aria-label="Next crop for plot ${index + 1}">${Object.entries(economy.crops)
+          .map(([id, config]) => `<option value="${id}" ${id === plan ? 'selected' : ''}>${id[0].toUpperCase() + id.slice(1)} · ${config.label}</option>`).join('')}</select></label>`;
+    }).join('')}</div>`;
+  }
+
+  function renderSite() {
+    const site = state.buildings.find(item => item.id === activeSiteId);
+    if (!site) return '<p>This building is unavailable.</p>';
+    const definition = assets.buildings.find(item => item.type === site.type);
+    const workers = state.villagers.filter(member => member.work?.ref.id === site.id || member.work?.serviceId === site.id);
+    const complete = site.state === 'completed';
+    let actions = '';
+    if (complete && ['house', 'family_house'].includes(site.type)) {
+      const rest = buildingPoints(world, site).filter(point => walkable(world.collision, point));
+      actions = `<p>${rest.length} reachable rest ${rest.length === 1 ? 'spot' : 'spots'}</p>`;
+      if (site.type === 'family_house') actions += btn('Family planning', { v: 's', act: 'open', arg: 'family' });
+    }
+    if (complete && site.type === 'farm_building') actions = farmControls();
+    if (complete && site.type === 'collection_hut') {
+      actions = world.gameplay.collectionMilestones().map(item => `<p>${collectionTabs.find(([key]) => key === item.category)?.[1]}
+        <b>${item.discoveries}/${item.goal}</b> · ${item.claimed ? 'Reward claimed' : '5 Knowledge at completion'}</p>`).join('')
+        + btn('Collection Book', { v: 's', act: 'open', arg: 'collection' });
+    }
+    if (complete && ['school', 'healing_hut'].includes(site.type)) {
+      const school = site.type === 'school';
+      const adults = state.villagers.filter(member => ['adult', 'elder'].includes(member.lifeStage) && !member.illness
+        && (!school || Object.keys(villagerSkills).some(skill => skillProgress(member, skill).tier >= 1)));
+      const recipients = state.villagers.filter(member => member.lifeStage !== 'baby'
+        && (school || member.illness || member.needs.health < 75));
+      const options = list => list.map(member => `<option value="${member.id}">${escape(member.name)}</option>`).join('');
+      actions = `<form id="building-service" data-kind="${site.type}" class="building-service">
+        <label>${school ? 'Teacher' : 'Healer'}<select name="worker" class="gu-in" required><option value="">Choose…</option>${options(adults)}</select></label>
+        <label>${school ? 'Learner' : 'Patient'}<select name="recipient" class="gu-in" required><option value="">Choose…</option>${options(recipients)}</select></label>
+        ${school ? `<label>Skill<select name="skill" class="gu-in">${Object.entries(villagerSkills).map(([id, skill]) =>
+          `<option value="${id}">${skill.label}</option>`).join('')}</select></label>` : ''}
+        <button class="gu-btn g" type="submit">${school ? 'Start Lesson' : 'Start Treatment'}</button>
+        <p id="service-progress"></p>
+      </form>`;
+    }
+    if (site.type === 'research_hut' && complete) {
+      actions = '<p id="site-research-summary"></p>';
+    }
+    return `<div class="compact-card building-detail">
+      <div class="bld-card-top"><div class="bld-preview-box">${img(definition.states[site.state].svg(), 'bld-thumb')}</div>
+      <div class="bld-card-meta"><h3>${escape(definition.name)}</h3><p id="site-build-progress">${complete ? 'Complete' : (site.progress * 25) + '% built'}</p>
+      <p>${escape(buildingRules[site.type].effect)}</p></div></div>
+      ${!complete ? `<p><b id="site-builder-count">${workers.length}</b>/2 builders · ${escape(costLabel(construction[site.type]))} committed</p>` : ''}
+      ${actions}</div>`;
   }
 
   function renderResearch() {
@@ -565,7 +630,8 @@ export function createUI(world, view, actions) {
             <span class="research-tile-icon">${ic(iconName, 16)}</span>
             <b>${escape(ability.name)}</b>
           </div>
-          ${unlocked ? '' : `<p class="compact-desc">${escape(project.hint)}</p>`}
+          <p class="compact-desc">${escape(project.reward)}</p>
+          ${flagReady || unlocked ? '' : `<p class="compact-desc">${escape(project.hint)}</p>`}
           <div class="research-tile-foot">
             ${unlocked
               ? `<span class="status-pill is-done">${ic('check', 12)} Learned</span>`
@@ -860,6 +926,8 @@ export function createUI(world, view, actions) {
   }
 
   const views = {
+    'building-detail': renderSite,
+    farm: farmControls,
     family: renderFamily,
     memorial: renderMemorial,
     villagers: renderVillagers, buildings: renderBuildings, research: renderResearch,
@@ -938,6 +1006,52 @@ export function createUI(world, view, actions) {
   }
 
   function refreshProfile() {
+    const siteBuild = element('site-build-progress');
+    if (siteBuild) {
+      const site = state.buildings.find(item => item.id === activeSiteId);
+      if (site) {
+        const builders = element('site-builder-count');
+        if (builders && site.state === 'completed') {
+          renderMenu();
+          return;
+        }
+        if (builders) {
+          const count = state.villagers.filter(member => member.work?.job === 'build' && member.work.ref.id === site.id).length;
+          if (builders.textContent !== String(count)) builders.textContent = count;
+          const percent = site.progress * 25 + '% built';
+          if (siteBuild.textContent !== percent) siteBuild.textContent = percent;
+        }
+        const research = element('site-research-summary');
+        if (research) {
+          const active = state.villagers.filter(member => member.work?.job === 'research'
+            && member.work.ref.id === site.id && member.work.phase === 'work');
+          const knowledge = active.reduce((total, member) => total + 3 + skillProgress(member, 'research').rank.knowledge, 0);
+          const text = `${active.length} working · ${knowledge} combined Knowledge per cycle`;
+          if (research.textContent !== text) research.textContent = text;
+        }
+      }
+    }
+    const progress = element('service-progress');
+    if (progress) {
+      const worker = state.villagers.find(member => member.work?.serviceId === activeSiteId && ['teach', 'heal'].includes(member.work.job));
+      const participant = state.villagers.find(member => member.id === worker?.work.partnerId);
+      const recovering = state.villagers.find(member => member.recoveryClinicId === activeSiteId && member.recoveryUntil > state.time.seconds);
+      const text = worker ? `${worker.name} + ${participant?.name || 'partner'} · ${worker.work.phase === 'work'
+        ? Math.round(100 * (1 - worker.work.remaining / worker.work.duration)) + '% complete' : 'On the way'}`
+        : recovering ? recovering.name + ' is recovering' : 'Available';
+      if (progress.textContent !== text) progress.textContent = text;
+    }
+    if (menu === 'farm' || menu === 'building-detail') {
+      for (const choice of content.querySelectorAll('[data-crop-plan]')) {
+        const crop = state.crops.find(item => item.id === choice.dataset.cropPlan);
+        const label = choice.previousElementSibling?.querySelector('small');
+        if (!crop || !label) continue;
+        const note = crop.stage === 3 ? 'Ready to harvest' : crop.stage === 0 ? 'Ready to plant'
+          : crop.growthAt > state.time.seconds ? 'Growing' : 'Ready to tend';
+        const text = nearbyBuilding(state, 'farm_building', crop.tile, economy.farmRange) ? note + ' · Farm support' : note;
+        if (label.textContent !== text) label.textContent = text;
+      }
+    }
     const tasks = [element('villager-task'), element('selected-task')].filter(Boolean);
     const villager = state.villagers.find(villager => villager.id === view.selectedVillager);
     const text = villager?.activity || (villager?.currentTask ? 'Walking' : 'Idle');
@@ -1096,6 +1210,10 @@ export function createUI(world, view, actions) {
   });
 
   content.addEventListener('change', event => {
+    if (event.target.dataset.cropPlan) {
+      world.gameplay.configureCrop(event.target.dataset.cropPlan, event.target.value);
+      return;
+    }
     if (event.target.id === 'guide-topic') {
       guideId = event.target.value;
       renderMenu();
@@ -1108,6 +1226,14 @@ export function createUI(world, view, actions) {
       refreshProfile();
       hudWindows.syncWidget('menu');
     }
+  });
+  content.addEventListener('submit', event => {
+    if (event.target.id !== 'building-service') return;
+    event.preventDefault();
+    const data = new FormData(event.target);
+    const error = world.gameplay.startService(event.target.dataset.kind, activeSiteId, data.get('worker'), data.get('recipient'), data.get('skill'));
+    if (error) notify(error);
+    else refreshProfile();
   });
   content.addEventListener('toggle', event => {
     if (event.target.matches?.('details')) hudWindows.syncWidget('menu');
@@ -1216,6 +1342,10 @@ export function createUI(world, view, actions) {
         }
         setMenu(next);
       }
+    } else if (act === 'open-site') {
+      menuHistory.push({ menu, arg });
+      activeSiteId = arg;
+      setMenu('building-detail');
     } else if (act === 'speed') {
       menuHistory.length = 0;
       menuTrigger = button;
@@ -1362,8 +1492,9 @@ export function createUI(world, view, actions) {
     if (button.dataset.villager) actions.selectVillager(button.dataset.villager);
     if (button.dataset.placement) {
       view.placementType = button.dataset.placement;
+      view.placementTouch = null;
       setMenu(null);
-      notify('Choose a clear village footprint. Click to place the foundation or Escape to cancel.');
+      notify('Choose a clear footprint. Tap twice on touch screens. Escape cancels.');
     }
   });
 
@@ -1426,6 +1557,7 @@ export function createUI(world, view, actions) {
   return {
     inspect, notify, clearToasts, selectVillager, refreshStatus, refreshProfile, refreshQuestTracker, closeMenu, togglePause,
     showMemorial(id) { memorialId = id; setMenu('memorial'); },
+    showBuilding(id) { activeSiteId = id; setMenu('building-detail'); },
     resetForIsland, syncMusic, syncVolume, syncDevLock,
     hudWindows, tooltips, setMenu, setDebug,
     setDevPage: page => { devActionPage = Number(page) || 0; renderDevActions(); },

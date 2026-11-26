@@ -1,9 +1,9 @@
 export const researchProjects = {
-  farm: { cost: 12, flag: 'unblock_spring', hint: 'Clear the freshwater spring.' },
-  fish: { cost: 18, flag: 'restore_garden', hint: 'Restore the garden and observe the shoreline wildlife it attracts.' },
-  heal: { cost: 10, hint: 'Learn to care for sick and injured villagers.' },
-  advanced_construction: { cost: 24, hint: 'Learn to repair the eastern bridge.' },
-  ancient_knowledge: { cost: 28, flag: 'light_cave', hint: 'Investigate the dark cave.' },
+  farm: { cost: 12, flag: 'unblock_spring', hint: 'Restore the freshwater spring first.', reward: 'Grow crops and build a Farm Building.' },
+  fish: { cost: 18, flag: 'restore_garden', hint: 'Restore the flower garden first.', reward: 'Fish at the pond, river, and coast, and build docks.' },
+  heal: { cost: 10, reward: 'Treat sick and injured villagers.' },
+  advanced_construction: { cost: 24, reward: 'Repair the Eastern Bridge and reach the eastern island.' },
+  ancient_knowledge: { cost: 28, flag: 'light_cave', hint: 'Investigate the dark cave first.', reward: 'Study the waterfall passage and advance the monument restoration.' },
 };
 
 export const construction = {
@@ -12,7 +12,65 @@ export const construction = {
   food_storage: { wood: 12, stone: 4 },
   research_hut: { wood: 14, stone: 6 },
   healing_hut: { wood: 12, stone: 6 },
+  farm_building: { wood: 14, stone: 5 },
+  crafting_hut: { wood: 12, stone: 5 },
+  school: { wood: 16, stone: 6 },
+  collection_hut: { wood: 12, stone: 5 },
+  fishing_dock: { wood: 16, stone: 4 },
 };
+
+export const buildingRules = {
+  house: { effect: 'Adds 3 housing spaces and gives villagers a faster place to rest.' },
+  family_house: { effect: 'Adds 2 housing spaces, enables family planning, and provides a nursery and sheltered rest.' },
+  food_storage: { effect: 'Workers use the closest reachable drop-off for Food, Wood, and Stone.' },
+  research_hut: { effect: 'Produces 1 extra Knowledge per cycle for each researcher working here.' },
+  healing_hut: { effect: 'Treatment here adds 25 power. Send a patient and healer to the hut.' },
+  farm_building: { ability: 'farm', effect: 'Nearby plots give 2 more Food per harvest and farm work takes 20% less time.' },
+  crafting_hut: { flag: 'light_campfire', effect: 'Construction and landmark repairs within 15 tiles take 20% less work time.' },
+  school: { flag: 'light_campfire', effect: 'An experienced adult teaches one learner for 1 skill XP per completed lesson.' },
+  collection_hut: { flag: 'light_campfire', effect: 'Display unique finds and earn 5 Knowledge once per completed category.' },
+  fishing_dock: { ability: 'fish', effect: 'Fish from the dock. Coastal spots within 14 tiles also take 25% less work time.' },
+};
+
+export const economy = {
+  farmRange: 12, workshopRange: 15, dockRange: 14, homeRecovery: 21,
+  farmTime: 0.8, farmYield: 2, workshopTime: 0.8, dockTime: 0.75,
+  lessonSeconds: 18, lessonCooldown: 75, lessonLimit: 8, collectionReward: 5,
+  crops: {
+    carrot: { growth: [12, 16], yield: 4, label: 'Fast harvest' },
+    corn: { growth: [18, 24], yield: 7, label: 'Steady harvest' },
+    potato: { growth: [25, 36], yield: 10, label: 'Largest harvest' },
+    cabbage: { growth: [20, 24], yield: 7, rainSafe: true, label: 'Reliable in rain' },
+    tomato: { growth: [13, 22], yield: 6, tendingBonus: 2, label: 'More Food when tended promptly' },
+  },
+  fishing: {
+    lake_001: { bonus: 1, time: 1, capacity: 14, recovery: 50 },
+    river_001: { bonus: 2, time: 1.1, capacity: 19, recovery: 60 },
+    coast: { bonus: 3, time: 1.25, capacity: 25, recovery: 65 },
+  },
+};
+
+export function buildingRequirement(state, type) {
+  const rule = buildingRules[type];
+  if (!rule) return 'This is a fixed island landmark.';
+  if (rule.ability && !state.abilities[rule.ability]) {
+    return 'Learn ' + { farm: 'Farming', fish: 'Fishing' }[rule.ability] + ' in Research first.';
+  }
+  if (rule.flag && !state.worldFlags[rule.flag]) return 'Light the village campfire first.';
+  return null;
+}
+
+export const tileDistance = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+
+export function nearbyBuilding(state, type, tile, radius) {
+  return state.buildings.some(site => site.type === type && site.state === 'completed' && tileDistance(site.tile, tile) <= radius);
+}
+
+export function createFarmPlots(map) {
+  const zone = map.farmingZones[0];
+  return zone.tiles.filter((_, index) => index % 9 === 0).slice(0, 6)
+    .map(([x, y], index) => ({ id: `crop_${index}`, tile: { x, y }, cropType: zone.cropTypes[index % zone.cropTypes.length], stage: 0 }));
+}
 
 export const landmarks = {
   light_campfire: {

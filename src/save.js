@@ -67,6 +67,7 @@ function validVillage(save, { map, assets }) {
       && Array.isArray(villager.route) && villager.appearance && villager.needs && villager.skills && villager.relationships
       && Object.hasOwn(assets.villager.animations, villager.animation))
     && Array.isArray(state.buildings) && state.buildings.every(building => point(building?.tile)
+      && (building.rotation === undefined || building.type === 'fishing_dock' && [0, 1, 2, 3].includes(building.rotation))
       && assets.registry.has(`building:${building.type}_${building.state}`))
     && Array.isArray(state.wildlife) && state.wildlife.every(animal => point(animal?.position)
       && point(animal.tile) && assets.animals.some(asset => asset.id === animal.assetId));

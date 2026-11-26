@@ -670,3 +670,25 @@ This document records Naufy’s Island Colony changes from the first playable vi
 2. Open a villager with a long name, then expand Skills & traits. Check that needs and actions are easy to find and text wraps inside the profile.
 3. Customize both founders on a phone-sized window. Check that the appearance choices and Start Island button are reachable.
 4. Resize a desktop window down to a phone width, then back up. Check that the desktop HUD layout returns.
+
+---
+
+## Patch 35 — Working Buildings and Village Economy
+
+**Files**
+
+`src/progression.js`, `src/world.js`, `src/gameplay.js`, `src/render.js`, `src/main.js`, `src/ui.js`, `src/save.js`, `src/dev-tools.js`, `src/survival.js`, `game.css`, `tests/foundation.test.js`, `docs/ECONOMY_BALANCE.md`, `docs/SURVIVAL_BALANCE.md`, `docs/VILLAGER_BALANCE.md`
+
+### Summary
+
+- All ten village buildings can now be constructed. The Farm Building, Crafting Hut, School, Collection Hut, and Fishing Dock use their existing construction art and have working gameplay effects.
+- Expanded building placement to accessible clear terrain, with per-tile highlights, entrance checks, nearby snapping, and coastal dock rotation. Ordinary construction protects the Stone needed for landmark progression.
+- All six plots support crop choice, distinct growth and yields, and local farm bonuses. Pond, river, coast, and dock fishing offer different returns on worker time.
+- Added plot controls, school and clinic assignments, collection category rewards, and building details. Save slots carry new infrastructure, active work, crop plans, and claimed rewards.
+
+### What to check
+
+1. Place a House away from the village and compare its clearer entrance with a blocked footprint. Use two taps on touch.
+2. Compare a farm harvest and a coastal fishing route with and without the supporting building.
+3. Finish a School and start a lesson. Interrupt the first session, then complete another and check that only the completed session earns XP.
+4. Complete a collection category, save, and reload. Check that the reward remains claimed.

@@ -10,10 +10,10 @@ import { screenToWorld, tileToWorld, worldToScreen, worldToTile } from './geomet
 import { clampZoom, createCameraController } from './camera-controls.js';
 import { createRenderer, svgUrl } from './render.js';
 import { createUI } from './ui.js';
-import { createWorld, enableWildlifeDirector, previewPlacement, updateIslandPreview, updateWorld } from './world.js';
+import { createWorld, enableWildlifeDirector, suggestPlacement, updateIslandPreview, updateWorld } from './world.js';
 import { cameraWorldRect } from './wildlife-director.js';
 import { startGameplay } from './gameplay.js';
-import { landmarks } from './progression.js';
+import { construction, costLabel, landmarks } from './progression.js';
 import { advanceOffline, createIslandSaves, loadUnlocks, restoreVillage, saveUnlocks, wipeAllGameData } from './save.js';
 import { runDevAction } from './dev-tools.js';
 import { createMainMenu } from './main-menu.js';
@@ -551,6 +551,15 @@ function command(position, sendToVillager = false) {
     ui.setMenu('family');
     return;
   }
+  if (hit?.hit === 'building' && (!villager || hit.entity.state === 'completed'
+    && ['farm_building', 'school', 'collection_hut', 'healing_hut', 'crafting_hut', 'food_storage'].includes(hit.entity.type))) {
+    ui.showBuilding(hit.entity.id);
+    return;
+  }
+  if (hit?.hit === 'crop' && !villager) {
+    ui.setMenu('farm');
+    return;
+  }
   if (hit) {
     if (!villager) {
       const puzzle = landmarks[hit.entity.puzzleId];
@@ -617,6 +626,20 @@ function updateDragPosition() {
 }
 
 function updateActionHint(now) {
+  if (view.placementType && view.placement && view.mode === 'playing' && !storyDirector.isBlocking()) {
+    const { origin, allowed, reason, snapped } = view.placement;
+    const cost = construction[view.placementType];
+    const point = worldToScreen(tileToWorld(origin, size), renderCamera);
+    setActionHint({ label: reason || (!world.resources.canAfford(cost) ? 'Need ' + costLabel(cost)
+      : (snapped ? 'Nearest clear site · ' : 'Valid site · ') + costLabel(cost)),
+      icon: allowed && world.resources.canAfford(cost) ? 'icon_build' : 'icon_warn' });
+    dropHint.dataset.issue = String(!allowed || !world.resources.canAfford(cost));
+    dropHint.hidden = false;
+    const margin = dropHint.offsetWidth / 2 + 8;
+    dropHint.style.left = `${Math.round(Math.max(margin, Math.min(canvas.clientWidth - margin, point.x)))}px`;
+    dropHint.style.top = `${Math.round(Math.max(dropHint.offsetHeight + 8, Math.min(canvas.clientHeight - 8, point.y - 10)))}px`;
+    return;
+  }
   const cue = view.commandCue;
   const preview = view.interactionPreview;
   const explicit = cue?.villagerId === view.selectedVillager && now < cue.until && !pointer;
@@ -750,7 +773,7 @@ canvas.addEventListener('pointermove', event => {
   if (view.placementType) {
     const definition = assets.buildings.find(building => building.type === view.placementType);
     const tile = worldToTile(screenToWorld(screen, renderCamera), size);
-    view.placement = previewPlacement(world, definition, tile);
+    view.placement = suggestPlacement(world, definition, tile);
   }
 });
 
@@ -773,11 +796,20 @@ canvas.addEventListener('pointerup', event => {
   const position = screenToWorld(canvasPosition(event), renderCamera);
   if (view.placementType) {
     const tile = worldToTile(position, size);
-    const error = gameplay.place(view.placementType, tile);
+    const definition = assets.buildings.find(building => building.type === view.placementType);
+    const preview = suggestPlacement(world, definition, tile);
+    view.placement = preview;
+    if (event.pointerType === 'touch') {
+      const previous = view.placementTouch;
+      view.placementTouch = preview.origin;
+      if (previous?.x !== preview.origin.x || previous?.y !== preview.origin.y) return;
+    }
+    const error = gameplay.place(view.placementType, preview.origin);
     if (error) ui.notify(error);
     else {
       view.placementType = null;
       view.placement = null;
+      view.placementTouch = null;
     }
     return;
   }

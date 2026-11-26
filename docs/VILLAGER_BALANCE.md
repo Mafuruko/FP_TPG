@@ -24,6 +24,6 @@ Each rank has ten levels. The level thresholds use the rank start plus the round
 
 ## Hauling and balancing checks
 
-Hauls reserve available stock when loaded and use the reachable drop-off with the shortest route among camp and eligible finished storage. Fishing adds 1 and a ripe crop adds 7 food to normal carrying capacity. Source stock and village counters change together when the load arrives. Reassignment releases an undelivered reservation. Saving during delivery preserves the load, and older saves that already awarded its XP keep that credit.
+Hauls reserve available stock when loaded and use the reachable drop-off with the shortest route among camp and eligible finished storage. Fishing and crop bonuses depend on the water body or crop. See the [economy guide](ECONOMY_BALANCE.md). Source stock and village counters change together when the load arrives. Reassignment releases an undelivered reservation. Saving during delivery preserves the load, and older saves that already awarded its XP keep that credit.
 
 With Dev Mode active, select a villager to inspect this session's work counters, including XP, cycles, deliveries, outputs, travel, and rest. The automated fixtures in `tests/foundation.test.js` start each rank under the same conditions. In 110 simulation seconds the ranks delivered 14, 26, and 47 Food. The same house took 13.1, 11.5, and 9.9 simulation seconds. Camp research produced 2, 3, and 4 Knowledge per cycle. Higher-ranked healers provided more Health and relieved more illness on the same patient.

@@ -1597,3 +1597,7 @@ main:has(.is-docked[data-panel-open]) .story-director[data-dialogue-mode="guide"
   main:has(.hud-windows-layer.is-docked) .gu-toasts { bottom: 114px; }
   main:has(.hud-windows-layer.is-docked:not([data-panel-open])) .story-director[data-blocking="false"] { padding-bottom: 111px; }
 }
+.plot-list, .building-service { display: grid; gap: 6px; }
+.plot-choice, .building-service label { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr); gap: 6px; align-items: center; }
+.plot-choice small { display: block; font-size: 11px; }
+.plot-choice select, .building-service select { min-width: 0; width: 100%; }

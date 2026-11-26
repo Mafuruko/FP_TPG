@@ -340,11 +340,28 @@ export function createRenderer(canvas, world, camera, view) {
 
   function buildings() {
     return state.buildings.map(entity => {
-      const asset = assets.registry.get(`building:${entity.type}_${entity.state}`);
+      const asset = orientedBuilding(assets.registry.get(`building:${entity.type}_${entity.state}`), entity.rotation);
       const { anchor } = asset.metadata;
       const position = { x: entity.tile.x * tileSize + anchor.x, y: entity.tile.y * tileSize + anchor.y };
       return describeSprite(entity, asset, undefined, position, 'building');
     });
+  }
+
+  const orientedBuildings = new Map();
+  function orientedBuilding(asset, rotation) {
+    if (!rotation) return asset;
+    const id = asset.id + '_rotation_' + rotation;
+    if (!orientedBuildings.has(id)) {
+      const { width: w, height: h } = asset;
+      const [width, height] = rotation % 2 ? [h, w] : [w, h];
+      const transform = ['','translate(' + h + ' 0) rotate(90)', 'translate(' + w + ' ' + h + ') rotate(180)',
+        'translate(0 ' + w + ') rotate(270)'][rotation];
+      const source = asset.svg();
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" shape-rendering="crispEdges"><g transform="${transform}">${source.slice(source.indexOf('>') + 1, source.lastIndexOf('</svg>'))}</g></svg>`;
+      const anchor = { x: width / 2, y: height };
+      orientedBuildings.set(id, { ...asset, id, width, height, anchor, metadata: { ...asset.metadata, anchor }, svg: () => svg });
+    }
+    return orientedBuildings.get(id);
   }
 
   function creatures() {
@@ -443,9 +460,11 @@ export function createRenderer(canvas, world, camera, view) {
   function drawFishingActivity(bounds) {
     if (!state.abilities.fish || (view.mode && view.mode !== 'playing')) return;
     context.save();
-    for (const spot of map.fishingSpots) {
+    for (const spot of [...map.fishingSpots, ...(world.dockFishingPoints || [])]) {
       if (spot.requires.includes('bridge_repaired') && !state.worldFlags.repair_bridge) continue;
       const tile = spot.waterTarget;
+      const stock = state.fishingStocks?.[spot.id];
+      if (stock?.remaining === 0 && stock.readyAt > state.time.seconds) continue;
       const { x, y } = tileToWorld(tile, tileSize);
       if (x + 8 < bounds.left || y + 5 < bounds.top || x - 8 > bounds.right || y - 5 > bounds.bottom) continue;
       const phase = (state.time.seconds / 2.4 + (tile.x * 0.137 + tile.y * 0.271)) % 1;
@@ -515,12 +534,20 @@ export function createRenderer(canvas, world, camera, view) {
   function drawPreview() {
     const preview = view.placement;
     if (!preview) return;
-    const { origin, asset, tiles, allowed } = preview;
+    const { origin, tiles, entrances, allowed } = preview;
+    const asset = orientedBuilding(preview.asset, preview.rotation);
     context.save();
-    context.fillStyle = allowed ? '#8fe19065' : '#e77e7065';
-    for (const { x, y } of tiles) context.fillRect(x * tileSize, y * tileSize, tileSize, tileSize);
+    for (const { x, y, blocked } of tiles) {
+      context.fillStyle = blocked ? '#ef7965a0' : allowed ? '#8fe19065' : '#eed58b60';
+      context.fillRect(x * tileSize, y * tileSize, tileSize, tileSize);
+      context.strokeStyle = blocked ? '#f8b09b' : '#e9e4bf';
+      context.lineWidth = 0.5;
+      context.strokeRect(x * tileSize + 0.5, y * tileSize + 0.5, tileSize - 1, tileSize - 1);
+    }
     context.globalAlpha = 0.75;
-    drawImage(image(asset.id, asset.svg), origin.x * tileSize, origin.y * tileSize + asset.metadata.sprite.offset.y);
+    drawImage(image(asset.id, asset.svg), origin.x * tileSize, origin.y * tileSize + (preview.rotation ? 0 : asset.metadata.sprite.offset.y));
+    context.globalAlpha = 1;
+    for (const door of entrances) drawMarker(tileToWorld(door, tileSize), door.reachable ? '#95ead7' : '#e8b488', 4);
     context.restore();
   }
 

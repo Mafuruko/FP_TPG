@@ -7,8 +7,6 @@ export const survival = {
   pregnancyFood: 3, nursingFood: 2, lowReserve: 0.8, criticalReserve: 0.30, familyReserve: 1.25,
   starvationAt: 20, starvationGrace: 24, starvationDamage: 9,
   berryCapacity: 14, berryRegrowSeconds: 105, berryRegrowAmount: 4, otherFoodRegrowSeconds: 80,
-  fishingBonus: 1, cropBonus: 7,
-  cropGrowthSeconds: [18, 24],
   treatmentSeconds: 7.5, treatmentHealthFraction: 0.35, treatmentReliefFraction: 0.60,
   recoverySeconds: 32, immunitySeconds: 0.75 * day, illnessCadence: 2 * day,
   rainyIllnessCadence: 1.25 * day, seriousAt: 45, criticalAt: 75,

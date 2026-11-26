@@ -1,5 +1,5 @@
 import { tileToWorld, walkable } from './geometry.js';
-import { landmarks, researchProjects } from './progression.js';
+import { createFarmPlots, landmarks, researchProjects } from './progression.js';
 import { initializeVillagerProgress, initializeVillagerQuirks, SKILL_CONFIG, villagerSkills } from './villagers.js';
 import { ensureStoryState, STORY_CONFIG } from './story.js';
 import { initializeSurvival, phaseDuration, survival } from './survival.js';
@@ -123,10 +123,7 @@ function completeLandmark(world, puzzleId) {
     if (puzzle.art) state.objects[location.objectId].art = puzzle.art;
   }
   if (puzzleId === 'unblock_spring' && !state.crops?.length) {
-    state.crops = map.farmingZones[0].tiles.filter((_, index) => index % 9 === 0).slice(0, 8)
-      .map(([x, y], index) => ({
-        id: `crop_${index}`, tile: { x, y }, cropType: map.farmingZones[0].cropTypes[index % 5], stage: 0,
-      }));
+    state.crops = createFarmPlots(map);
   }
   if (puzzleId === 'restore_monument') {
     state.achievements.island_restored = true;

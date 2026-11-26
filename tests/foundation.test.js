@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createAssets, describeInteraction } from '../src/assets.js';
 import { findRoute, screenToWorld, tileToWorld, walkable, worldToScreen, worldToTile, zoomAt } from '../src/geometry.js';
-import { approachObject, createResourceManager, createWorld, habitatAllows, moveVillager, previewPlacement, updateWorld } from '../src/world.js';
+import { approachObject, buildingPoints, createResourceManager, createWorld, habitatAllows, moveVillager, previewPlacement, updateWorld } from '../src/world.js';
+import { construction, createFarmPlots, economy } from '../src/progression.js';
 import { readStudioModules } from '../tools/studios.js';
 import { musicTrack } from '../src/ui.js';
 import { butterflyHover } from '../src/render.js';
@@ -691,7 +692,7 @@ test('older islands keep spring progress and bring affected villagers to the new
   assert.ok(restoreVillage(world, { state: structuredClone(legacy) }));
   startGameplay(world);
   assert.equal(world.state.objects[spring.id].art, 'spring_clear');
-  assert.deepEqual(world.state.crops, legacy.crops);
+  assert.deepEqual(world.state.crops, legacy.crops.map(crop => ({ ...crop, plannedCrop: crop.cropType })));
 });
 
 test('building, families, healing, collectible discovery, and local saves work together', () => {
@@ -785,7 +786,7 @@ test('fishing adds a reliable bonus and crops grow before paying a larger harves
   const fishRef = { kind: 'object', id: fish.id };
   assert.equal(game.drop(worker, fish.standPosition, fishRef), null);
   runUntil(world, () => worker.work?.phase === 'deliver');
-  assert.equal(worker.work.haul, 2 + survival.fishingBonus);
+  assert.equal(worker.work.haul, 2 + economy.fishing.lake_001.bonus);
   runUntil(world, () => !worker.work);
   assert.equal(worker.skills.fish, 1);
   const crop = { id: 'test_crop', tile: { ...worker.tile }, cropType: map.farmingZones[0].cropTypes[0], stage: 0 };
@@ -801,10 +802,325 @@ test('fishing adds a reliable bonus and crops grow before paying a larger harves
   }
   assert.equal(game.drop(worker, crop.tile, cropRef), null);
   runUntil(world, () => worker.work?.phase === 'deliver');
-  assert.equal(worker.work.haul, 2 + survival.cropBonus);
+  assert.equal(worker.work.haul, 2 + economy.crops[crop.cropType].yield);
   runUntil(world, () => !worker.work);
   assert.equal(crop.stage, 0);
   assert.equal(worker.skills.farm, 1);
+});
+
+function economyFixture() {
+  const world = createWorld(assets);
+  const game = startGameplay(world);
+  world.state.abilities.fish = world.state.abilities.farm = true;
+  Object.assign(world.state.worldFlags, { light_campfire: true, unblock_spring: true, restore_garden: true, repair_bridge: true });
+  world.state.crops = createFarmPlots(map);
+  for (const [key, value] of Object.entries({ wood: 200, stone: 100, food: 300, knowledge: 40 })) world.resources.add(key, value);
+  for (const worker of world.state.villagers) game.setWorkPreference(worker, 'rest');
+  game.refreshCollision();
+  return { world, game };
+}
+
+function buildForEconomy(world, game, type, around = { x: 25, y: 40 }) {
+  const tiles = Array.from({ length: map.meta.width * map.meta.height }, (_, index) =>
+    ({ x: index % map.meta.width, y: Math.floor(index / map.meta.width) }));
+  const distance = tile => Math.abs(tile.x - around.x) + Math.abs(tile.y - around.y);
+  tiles.sort((a, b) => distance(a) - distance(b));
+  assert.ok(tiles.some(tile => game.place(type, tile) === null), type + ' has a valid site');
+  const site = world.state.buildings.at(-1);
+  const worker = world.state.villagers[0];
+  const points = buildingPoints(world, site);
+  assert.ok(points.some(point => findRoute(world.collision, worker.tile, [point])), type + ' has reachable access');
+  worker.needs.energy = 100;
+  assert.equal(game.drop(worker, site.tile, { kind: 'building', id: site.id }), null);
+  for (let phase = 1; phase <= 4; phase++) runUntil(world, () => site.progress === phase, 30);
+  assert.equal(site.state, 'completed');
+  return site;
+}
+
+test('all ten buildings use normal placement, materials, construction, and slot restoration', t => {
+  for (const [type, costs] of Object.entries(construction)) {
+    const { world, game } = economyFixture();
+    const definition = assets.buildings.find(item => item.type === type);
+    if (type === 'farm_building' || type === 'fishing_dock') {
+      const key = type === 'farm_building' ? 'farm' : 'fish';
+      world.state.abilities[key] = false;
+      assert.match(game.place(type, { x: 24, y: 40 }), /Learn .* first/);
+      world.state.abilities[key] = true;
+    }
+    const bad = previewPlacement(world, definition, { x: -2, y: -2 });
+    assert.equal(bad.allowed, false);
+    assert.ok(bad.reason && bad.tiles.some(tile => tile.blocked));
+    const before = { ...world.state.resources };
+    const capacity = world.state.world.populationCapacity;
+    const site = buildForEconomy(world, game, type);
+    for (const [resource, cost] of Object.entries(costs)) assert.equal(world.resources.get(resource), before[resource] - cost);
+    if (type === 'house' || type === 'family_house') assert.equal(world.state.world.populationCapacity, capacity + (type === 'house' ? 3 : 2));
+    if (type === 'fishing_dock') {
+      assert.ok(buildingPoints(world, site).some(point => walkable(world.collision, point)
+        && map.waterBodyGrid[point.waterTarget.y]?.[point.waterTarget.x] === 'ocean_001'));
+    }
+    const saved = JSON.parse(JSON.stringify(world.state));
+    const loaded = createWorld(assets);
+    assert.ok(restoreVillage(loaded, { state: saved }));
+    startGameplay(loaded);
+    assert.deepEqual(loaded.state.buildings, [site]);
+    assert.equal(loaded.resources.get('stone'), before.stone - costs.stone);
+    t.diagnostic(type + ' completed at ' + JSON.stringify(site.tile));
+  }
+});
+
+test('ordinary buildings fit multiple regions and protect landmark and crop access', () => {
+  const { world } = economyFixture();
+  const house = assets.buildings.find(item => item.type === 'house');
+  const reported = new Set();
+  for (let y = 0; y < map.meta.height; y++) for (let x = 0; x < map.meta.width; x++) {
+    const region = map.regionGrid[y][x];
+    if (['village', 'forest', 'meadow'].includes(region) && !reported.has(region)
+      && previewPlacement(world, house, { x, y }).allowed) reported.add(region);
+  }
+  assert.deepEqual([...reported].sort(), ['forest', 'meadow', 'village']);
+  assert.match(previewPlacement(world, house, world.state.crops[0].tile).reason, /farmland/);
+  assert.match(previewPlacement(world, house, map.bridge.footprint[0]).reason, /paths|landmark/);
+});
+
+test('school limits real lessons and collections reward unique discoveries once across saves', () => {
+  const { world, game } = economyFixture();
+  const [teacher, learner] = world.state.villagers;
+  const school = buildForEconomy(world, game, 'school');
+  teacher.skills.gather = 54;
+  teacher.needs.energy = 100;
+  assert.equal(game.startService('school', school.id, teacher.id, learner.id, 'gathering'), null);
+  runUntil(world, () => teacher.work?.phase === 'work');
+  updateWorld(world, 2);
+  game.stop(teacher);
+  updateWorld(world, 0.5);
+  assert.equal(learner.skills.gather, undefined);
+  assert.equal(game.startService('school', school.id, teacher.id, learner.id, 'gathering'), null);
+  runUntil(world, () => teacher.work?.phase === 'work');
+  const inSession = createWorld(assets);
+  assert.ok(restoreVillage(inSession, { state: JSON.parse(JSON.stringify(world.state)) }));
+  startGameplay(inSession);
+  assert.equal(inSession.state.villagers[0].work.remaining, teacher.work.remaining);
+  runUntil(inSession, () => inSession.state.villagers[1].skills.gather === 1);
+  updateWorld(inSession, 1);
+  assert.equal(inSession.state.villagers[1].skills.gather, 1);
+  runUntil(world, () => learner.skills.gather === 1);
+  assert.match(game.startService('school', school.id, teacher.id, learner.id, 'gathering'), /break/);
+
+  const shells = assets.collectibles.filter(item => item.category === 'seashell');
+  for (const shell of shells.slice(0, -1)) world.state.collectionProgress[shell.id].discovered = true;
+  const collection = buildForEconomy(world, game, 'collection_hut');
+  const knowledge = world.resources.get('knowledge');
+  assert.ok(collection.state === 'completed');
+  const last = shells.at(-1);
+  function collectLast() {
+    const find = { id: 'last_shell', assetId: last.id, tile: teacher.tile, position: teacher.position };
+    world.state.activeCollectibles.push(find);
+    assert.equal(game.drop(teacher, teacher.tile, { kind: 'collectible', id: find.id }), null);
+    runUntil(world, () => !world.state.activeCollectibles.includes(find));
+  }
+  collectLast();
+  assert.equal(world.resources.get('knowledge'), knowledge + economy.collectionReward);
+  collectLast();
+  assert.equal(world.resources.get('knowledge'), knowledge + economy.collectionReward);
+  const loaded = createWorld(assets);
+  assert.ok(restoreVillage(loaded, { state: JSON.parse(JSON.stringify(world.state)) }));
+  const restored = startGameplay(loaded);
+  assert.ok(restored.collectionMilestones().find(item => item.category === 'seashell').claimed);
+  assert.equal(loaded.resources.get('knowledge'), knowledge + economy.collectionReward);
+});
+
+test('working farms and better hauling locations raise delivered output', t => {
+  function farm(withFarm) {
+    const { world, game } = economyFixture();
+    const [farmer] = world.state.villagers;
+    const central = world.state.crops[2];
+    buildForEconomy(world, game, withFarm ? 'farm_building' : 'food_storage', central.tile);
+    // Keep the same drop-off geometry in both runs.
+    if (!withFarm) {
+      world.state.buildings[0].type = 'farm_building';
+      world.state.buildings[0].state = 'p75';
+      game.refreshCollision();
+    }
+    world.state.abilities.fish = false;
+    for (const plot of world.state.crops) assert.equal(game.configureCrop(plot.id, 'carrot'), true);
+    assert.equal(world.state.crops.length, 6);
+    farmer.needs.energy = 100;
+    game.setWorkPreference(farmer, 'gathering');
+    game.setDiagnostics(true);
+    assert.equal(game.drop(farmer, central.tile, { kind: 'crop', id: central.id }), null);
+    for (let i = 0; i < 720; i++) updateWorld(world, 0.4);
+    const report = game.diagnosticsFor(farmer.id);
+    return { food: report['Delivered · food'], meals: report['Food consumed'],
+      work: report['Seconds working · farm'], travel: report['Seconds traveling'], rest: report['Seconds resting'], trips: report['Delivery trips'] };
+  }
+  function delivery(near) {
+    const { world, game } = economyFixture();
+    const bush = map.objects.find(item => item.type === 'berry_bush');
+    const depot = buildForEconomy(world, game, 'food_storage', near ? bush.tile : { x: 37, y: 47 });
+    const worker = world.state.villagers[0];
+    worker.needs.energy = 100;
+    assert.equal(game.drop(worker, bush.tile, { kind: 'object', id: bush.id }), null);
+    runUntil(world, () => worker.work?.phase === 'deliver');
+    const distance = worker.route.length;
+    runUntil(world, () => !worker.work);
+    return { distance, depot: depot.tile };
+  }
+  const standard = farm(false), supported = farm(true);
+  assert.ok(supported.food > standard.food || supported.work < standard.work, JSON.stringify({ standard, supported }));
+  const near = delivery(true), far = delivery(false);
+  assert.ok(near.distance < far.distance, JSON.stringify({ near, far }));
+  t.diagnostic('Farm output over 1 island day ' + JSON.stringify({ standard, supported }));
+  t.diagnostic('Haul routes ' + JSON.stringify({ near, far }));
+});
+
+test('fishing location and dock support change real work and delivery', t => {
+  const firstSpot = body => map.fishingSpots.find(item =>
+    map.waterBodyGrid[item.waterTarget.y][item.waterTarget.x] === body
+    && !item.requires?.includes('fishing_level_2'));
+  function fish(body, dock = false) {
+    const { world, game } = economyFixture();
+    const spot = firstSpot(body);
+    assert.ok(spot);
+    const worker = world.state.villagers[0];
+    const pier = dock && buildForEconomy(world, game, 'fishing_dock', spot.standPosition);
+    worker.needs.energy = 100;
+    game.setWorkPreference(worker, 'gathering');
+    game.setDiagnostics(true);
+    const start = world.state.time.seconds;
+    assert.equal(game.drop(worker, spot.standPosition, { kind: 'object', id: spot.id }), null);
+    const cycle = worker.work.duration;
+    runUntil(world, () => worker.work?.phase === 'deliver');
+    const haul = worker.work.haul;
+    const route = worker.route.length;
+    runUntil(world, () => !worker.work);
+    const first = game.diagnosticsFor(worker.id)['Delivered · food'];
+    while (world.state.time.seconds < start + CLOCK_CONFIG.dayLengthSeconds) updateWorld(world, 0.4);
+    const food = game.diagnosticsFor(worker.id)['Delivered · food'];
+    if (pier) {
+      assert.equal(game.drop(worker, pier.tile, { kind: 'building', id: pier.id }), null);
+      runUntil(world, () => worker.work?.phase === 'deliver');
+      assert.ok(worker.work.haul > 0);
+    }
+    return { cycle, haul, route, first, food };
+  }
+  const pond = fish('lake_001'), river = fish('river_001'), coast = fish('ocean_001'), dock = fish('ocean_001', true);
+  assert.ok(pond.haul < river.haul && river.haul < coast.haul);
+  assert.equal(dock.cycle, coast.cycle * economy.dockTime);
+  assert.equal(dock.first, coast.first);
+  assert.ok(dock.food >= coast.food, JSON.stringify({ pond, river, coast, dock }));
+  t.diagnostic('Equal-rank fishing over one day ' + JSON.stringify({ pond, river, coast, dock }));
+});
+
+test('workshops reduce real building time and housing improves local rest', t => {
+  function buildHouse(workshop) {
+    const { world, game } = economyFixture();
+    if (workshop) buildForEconomy(world, game, 'crafting_hut', { x: 29, y: 39 });
+    const begin = world.state.time.seconds;
+    const home = buildForEconomy(world, game, 'house');
+    const seconds = world.state.time.seconds - begin;
+    const worker = world.state.villagers[0];
+    worker.needs.energy = 50;
+    assert.equal(game.drop(worker, home.tile, { kind: 'building', id: home.id }), null);
+    updateWorld(world, 0.5);
+    assert.equal(worker.needs.energy, 50 + 0.5 * economy.homeRecovery);
+    return seconds;
+  }
+  const ordinary = buildHouse(false), supported = buildHouse(true);
+  assert.ok(supported < ordinary, JSON.stringify({ ordinary, supported }));
+  t.diagnostic('House construction seconds ' + JSON.stringify({ ordinary, supported }));
+});
+
+test('shared resources and progression remain viable with a specialized village and finite stone', t => {
+  const { world, game } = economyFixture();
+  world.state.worldFlags.repair_bridge = false;
+  game.refreshCollision();
+  const [forager, lumberjack, miner, child, researcher] = world.state.villagers;
+  const assign = (worker, source, pref) => {
+    game.setWorkPreference(worker, pref);
+    assert.equal(game.drop(worker, source.tile, { kind: 'object', id: source.id }), null);
+  };
+  const bush = map.objects.find(object => object.type === 'berry_bush');
+  const tree = map.objects.find(object => object.type === 'tree'
+    && findRoute(world.collision, lumberjack.tile, object.interactionPoints));
+  const stone = map.objects.find(object => object.resource?.type === 'stone'
+    && findRoute(world.collision, miner.tile, object.interactionPoints));
+  const camp = map.objects.find(object => object.type === 'campfire_site');
+  world.resources.remove('knowledge', world.resources.get('knowledge'));
+  game.setDiagnostics(true);
+  assign(forager, bush, 'gathering');
+  const otherBush = map.objects.find(object => object.type === 'berry_bush' && object.id !== bush.id
+    && findRoute(world.collision, child.tile, object.interactionPoints));
+  assign(child, otherBush, 'gathering');
+  assign(lumberjack, tree, 'gathering');
+  assign(miner, stone, 'gathering');
+  assign(researcher, camp, 'research');
+  let firstUnlock;
+  for (let step = 0; step < 720; step++) {
+    updateWorld(world, 0.4);
+    if (firstUnlock === undefined && world.resources.get('knowledge') >= 10) {
+      assert.equal(game.research('heal'), null);
+      firstUnlock = world.state.time.seconds;
+    }
+  }
+  const measured = world.state.villagers.map(worker => game.diagnosticsFor(worker.id));
+  assert.ok(measured[0]['Delivered · food'] > 0 && measured[1]['Delivered · wood'] > 0 && measured[2]['Delivered · stone'] > 0);
+  assert.ok(firstUnlock > 0 && measured[4]['Knowledge produced'] >= 10);
+  assert.equal(world.state.villagers.length, 5);
+  assert.ok(child.needs.hunger > 50);
+  const meals = measured.reduce((sum, worker) => sum + (worker['Food consumed'] || 0), 0);
+  const food = measured[0]['Delivered · food'] + measured[3]['Delivered · food'];
+  assert.ok(food >= meals, JSON.stringify({ food, meals }));
+  t.diagnostic(JSON.stringify({
+    food, wood: measured[1]['Delivered · wood'], stone: measured[2]['Delivered · stone'],
+    knowledge: measured[4]['Knowledge produced'], meals,
+    firstUnlock: Number(firstUnlock.toFixed(1)),
+  }));
+  for (const source of map.objects.filter(object => object.resource?.type === 'stone')) world.state.objects[source.id].amount = 0;
+  world.resources.remove('stone', world.resources.get('stone') - 20);
+  const house = assets.buildings.find(item => item.type === 'house');
+  const tile = { x: 25, y: 38 };
+  assert.equal(previewPlacement(world, house, tile).allowed, true);
+  assert.match(game.place('house', tile), /Keep enough Stone/);
+  assert.equal(world.resources.get('stone'), 20);
+  const loaded = createWorld(assets);
+  assert.ok(restoreVillage(loaded, { state: JSON.parse(JSON.stringify(world.state)) }));
+  startGameplay(loaded);
+  const remaining = map.objects.filter(object => object.resource?.type === 'stone')
+    .reduce((sum, source) => sum + loaded.state.objects[source.id].amount, 0);
+  assert.equal(remaining, 0);
+  const depleted = JSON.parse(JSON.stringify(world.state));
+  depleted.resources.stone = 0;
+  const recoverable = createWorld(assets);
+  assert.ok(restoreVillage(recoverable, { state: depleted }));
+  startGameplay(recoverable);
+  const quarry = map.objects.find(source => source.resource?.type === 'stone' && recoverable.state.objects[source.id].amount > 0);
+  assert.ok(quarry && findRoute(recoverable.collision, map.villagerSpawns[0], quarry.interactionPoints));
+  assert.equal(recoverable.state.objects[quarry.id].amount, 20);
+});
+
+test('the same researcher produces extra knowledge at the hut and a saved crop plan persists', () => {
+  const { world, game } = economyFixture();
+  const worker = world.state.villagers[0];
+  const hut = buildForEconomy(world, game, 'research_hut');
+  const camp = map.objects.find(object => object.type === 'campfire_site');
+  worker.quirks = [];
+  function firstCycle(ref, tile) {
+    worker.needs.energy = 100;
+    const knowledge = world.resources.get('knowledge');
+    assert.equal(game.drop(worker, tile, ref), null);
+    runUntil(world, () => world.resources.get('knowledge') > knowledge);
+    return world.resources.get('knowledge') - knowledge;
+  }
+  assert.equal(firstCycle({ kind: 'object', id: camp.id }, camp.tile), 2);
+  assert.equal(firstCycle({ kind: 'building', id: hut.id }, hut.tile), 3);
+  const [plot] = world.state.crops;
+  game.configureCrop(plot.id, 'potato');
+  const loaded = createWorld(assets);
+  assert.ok(restoreVillage(loaded, { state: JSON.parse(JSON.stringify(world.state)) }));
+  startGameplay(loaded);
+  assert.equal(loaded.state.crops[0].plannedCrop, 'potato');
+  assert.equal(loaded.state.crops[0].cropType, plot.cropType);
 });
 
 test('treatment requires a completed cycle, interruption is safe, and a Healing Hut measurably relieves critical illness', () => {
@@ -816,20 +1132,34 @@ test('treatment requires a completed cycle, interruption is safe, and a Healing 
     world.state.abilities.heal = world.state.story.firstCureDone = true;
     game.setWorkPreference(healer, 'rest');
     game.setWorkPreference(patient, 'rest');
-    if (withHut) world.state.buildings.push({ id: 'test_hut', type: 'healing_hut', state: 'completed' });
+    const site = { id: 'test_hut', type: 'healing_hut', state: 'completed', progress: 4, tile: { x: 24, y: 38 } };
+    const stations = buildingPoints(world, site);
+    if (withHut) world.state.buildings.push(site);
+    for (const [member, index] of [[healer, 0], [patient, 1]]) {
+      member.tile = stations[index];
+      member.position = tileToWorld(member.tile, map.meta.tileSize);
+      game.holdStill(member, 30);
+    }
     patient.needs.health = 60;
     patient.illness = { burden: 80, nextExposureAt: Infinity };
     assert.equal(illnessSeverity(patient), 'critical');
     const ref = { kind: 'villager', id: patient.id };
     for (let i = 0; i < 8; i++) updateWorld(world, 0.5);
     assert.ok(patient.illness.burden > 80);
-    assert.equal(game.drop(healer, patient.tile, ref), null);
+    game.releaseHold(healer);
+    game.releaseHold(patient);
+    const assign = () => withHut
+      ? game.startService('healing_hut', site.id, healer.id, patient.id)
+      : game.drop(healer, patient.tile, ref);
+    assert.equal(assign(), null);
+    if (withHut) runUntil(world, () => healer.work?.phase === 'work', 5);
     assert.equal(healer.work.duration, survival.treatmentSeconds);
     updateWorld(world, 2);
     game.stop(healer);
     for (let i = 0; i < 16; i++) updateWorld(world, 0.5);
     assert.equal(healer.skills.heal, undefined);
-    assert.equal(game.drop(healer, patient.tile, ref), null);
+    assert.equal(assign(), null);
+    if (withHut) runUntil(world, () => healer.work?.phase === 'work', 5);
     world.state.time.paused = true;
     updateWorld(world, 20);
     assert.equal(healer.work.remaining, survival.treatmentSeconds);
