@@ -121,6 +121,12 @@ npm test
 
 Open [http://localhost:8080](http://localhost:8080) in a modern browser. Restart `npm start` after editing any HTML studio file under `assets/` so the server reloads its generated modules.
 
+### Publish on a static website
+
+Run `npm run build:static` and publish the **contents of `dist/site/`**. Set `dist/site` as the publish directory if your host runs the build. For hosts that accept ZIP uploads, ZIP those contents with `index.html` at the archive root.
+
+The build includes the generated `studio/` scripts and CSS, the game code, and music. Its relative URLs also work inside a website subdirectory.
+
 ---
 
 ## Project Structure & Documentation

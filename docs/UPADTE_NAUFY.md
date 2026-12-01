@@ -713,3 +713,21 @@ This document records Naufy’s Island Colony changes from the first playable vi
 1. Open `assets/soundeffects/preview_gameplay.wav` to hear representative UI, movement, and work effects.
 2. Listen to `assets/soundeffects/auron/preview_auron.wav` for Auron's relaxed, excited, thoughtful, mysterious, surprised, sleepy, and laughing takes.
 3. Open `assets/soundeffects/preview_ambience.wav` to sample the ambient layers. The individual files ending in `_loop.wav` are ready for looped playback.
+
+---
+
+## Patch 37 — Complete Static Website Build
+
+**Files**
+
+`tools/build-static.js`, `.gitignore`, `README.md`
+
+### Summary
+
+- The static build now creates a complete website in `dist/site/`, including the generated art modules and styles that were missing from the upload ZIP.
+- Documented the publish directory and ZIP layout. The game can be served from a domain root or a website subdirectory.
+
+### What to check
+
+1. Run `npm run build:static` and verify that `index.html`, `studio/`, `src/`, and `assets/music/` appear in `dist/site/`.
+2. Serve the output with any static web server, open the title screen, and start a new island.
