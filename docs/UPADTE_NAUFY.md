@@ -731,3 +731,21 @@ This document records Naufy’s Island Colony changes from the first playable vi
 
 1. Run `npm run build:static` and verify that `index.html`, `studio/`, `src/`, and `assets/music/` appear in `dist/site/`.
 2. Serve the output with any static web server, open the title screen, and start a new island.
+
+---
+
+## Patch 38 — GameEduKasi Bundled Website
+
+**Files**
+
+`tools/build-web.js`, `package.json`, `package-lock.json`, `README.md`
+
+### Summary
+
+- Added a GameEduKasi release with the game, studio modules, and CSS bundled into one `index.html`. The live site returns a 404 page for the generated studio paths.
+- Kept music at its published relative path. Existing uploads can replace the HTML alone.
+
+### What to check
+
+1. Run `npm ci` and `npm run build:web`. Serve `dist/gameedukasi/` at a website subdirectory and start a new island.
+2. Check the browser Network panel for successful HTML and music responses. The bundled game makes zero requests for `studio/` or `src/` files.

@@ -127,6 +127,8 @@ Run `npm run build:static` and publish the **contents of `dist/site/`**. Set `di
 
 The build includes the generated `studio/` scripts and CSS, the game code, and music. Its relative URLs also work inside a website subdirectory.
 
+For GameEduKasi, run `npm ci` and `npm run build:web`. Publish the contents of `dist/gameedukasi/` with `index.html` at the archive root. The page contains the game scripts, generated art modules, and styles. When updating an existing publication with music already in `assets/music/`, replace just the published `index.html`.
+
 ---
 
 ## Project Structure & Documentation

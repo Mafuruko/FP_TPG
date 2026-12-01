@@ -5,8 +5,14 @@
   "scripts": {
     "start": "node tools/serve.js",
     "build:static": "node tools/build-static.js",
+    "build:web": "node tools/build-web.js",
     "export:guardian": "node tools/export-guardian.js",
     "test": "node --test"
   },
-  "engines": { "node": ">=20" }
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
 }
