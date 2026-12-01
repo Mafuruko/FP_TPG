@@ -692,3 +692,24 @@ This document records Naufy’s Island Colony changes from the first playable vi
 2. Compare a farm harvest and a coastal fishing route with and without the supporting building.
 3. Finish a School and start a lesson. Interrupt the first session, then complete another and check that only the completed session earns XP.
 4. Complete a collection category, save, and reload. Check that the reward remains claimed.
+
+---
+
+## Patch 36 — Island Sound Effects and Auron Voice Samples
+
+**Files**
+
+`assets/soundeffects/`
+
+### Summary
+
+- Added 169 original sound assets and three listening previews as mono 44.1 kHz, 16-bit PCM WAV files.
+- Added wood cutting, mining, construction, farming, fishing, hauling, terrain footsteps, wildlife, UI, discovery, and village milestone sounds. Repeated actions have alternate takes.
+- Added nine ambience loops for coastal surf, pond, river, waterfall, rain, campfire, and day and night island ambience.
+- Created an original Auron voice pack with six reusable syllables and two short babble takes for each of 12 expressions.
+
+### What to check
+
+1. Open `assets/soundeffects/preview_gameplay.wav` to hear representative UI, movement, and work effects.
+2. Listen to `assets/soundeffects/auron/preview_auron.wav` for Auron's relaxed, excited, thoughtful, mysterious, surprised, sleepy, and laughing takes.
+3. Open `assets/soundeffects/preview_ambience.wav` to sample the ambient layers. The individual files ending in `_loop.wav` are ready for looped playback.
