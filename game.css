@@ -1601,3 +1601,46 @@ main:has(.is-docked[data-panel-open]) .story-director[data-dialogue-mode="guide"
 .plot-choice, .building-service label { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr); gap: 6px; align-items: center; }
 .plot-choice small { display: block; font-size: 11px; }
 .plot-choice select, .building-service select { min-width: 0; width: 100%; }
+
+/* Difficulty selector, Building Move/Destroy, and Animal Pen controls */
+.island-difficulty-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.island-difficulty-note {
+  margin: 0;
+  font-size: 12px;
+  opacity: 0.85;
+}
+.site-manage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+.pen-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+.pen-species-row,
+.pen-animal-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px;
+  background: rgba(59, 42, 34, 0.08);
+  border-radius: 3px;
+  font-size: 12px;
+}
+.pen-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 140px;
+  overflow-y: auto;
+}

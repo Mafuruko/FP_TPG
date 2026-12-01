@@ -122,6 +122,7 @@ export function createIslandSaves(storage, world) {
       const save = read(id);
       const name = save?.state.world.name;
       return { id, name: typeof name === 'string' && name.trim() ? name : `Island ${id}`,
+        difficulty: save?.state.world.difficulty || 'medium',
         day: save?.state.time.day, villagers: save?.state.villagers.length, savedAt: save?.savedAt };
     });
   }

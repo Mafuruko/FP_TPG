@@ -627,7 +627,7 @@ test('the island journal progression can unlock and complete every landmark', ()
   complete('unblock_spring');
   assert.equal(world.state.objects[spring.id].art, 'spring_clear');
   assert.ok(world.state.crops.length);
-  world.resources.add('knowledge', 100);
+  world.resources.add('knowledge', 300);
   assert.equal(game.research('farm'), null);
   const crop = world.state.crops[0];
   assert.equal(game.assign(world.state.villagers[2], { kind: 'crop', id: crop.id }), null);
@@ -780,7 +780,7 @@ test('fishing adds a reliable bonus and crops grow before paying a larger harves
   const game = startGameplay(world);
   const worker = world.state.villagers[0];
   world.state.villagers = [worker];
-  world.state.abilities.fish = world.state.abilities.farm = true;
+  world.state.abilities.hunt = world.state.abilities.fish = world.state.abilities.farm = true;
   game.setWorkPreference(worker, 'rest');
   const fish = map.fishingSpots.find(spot => !spot.requires?.includes('bridge_repaired') && !spot.requires?.includes('fishing_level_2'));
   const fishRef = { kind: 'object', id: fish.id };
@@ -811,7 +811,7 @@ test('fishing adds a reliable bonus and crops grow before paying a larger harves
 function economyFixture() {
   const world = createWorld(assets);
   const game = startGameplay(world);
-  world.state.abilities.fish = world.state.abilities.farm = true;
+  world.state.abilities.hunt = world.state.abilities.fish = world.state.abilities.farm = true;
   Object.assign(world.state.worldFlags, { light_campfire: true, unblock_spring: true, restore_garden: true, repair_bridge: true });
   world.state.crops = createFarmPlots(map);
   for (const [key, value] of Object.entries({ wood: 200, stone: 100, food: 300, knowledge: 40 })) world.resources.add(key, value);
@@ -1447,7 +1447,7 @@ test('collectible, building, resource and wildlife artwork can be generated', ()
       }
     }
   }
-  assert.equal(assets.buildings.length, 12);
+  assert.equal(assets.buildings.length, 13);
   assert.equal(assets.resourceItems.length, 20);
   assert.equal(assets.animals.length, 10);
 });

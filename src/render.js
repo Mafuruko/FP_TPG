@@ -1,6 +1,7 @@
 import { ATMOSPHERE_CONFIG, computeAtmosphere, drawAtmosphereOverlay, drawCloudLayer,
   drawDistantLightning, drawNightLights, drawRain, drawWeatherParticles, sampleClouds } from './atmosphere.js';
-import { tileToWorld, worldToTile } from './geometry.js';
+import { tileToWorld, walkable, worldToTile } from './geometry.js';
+import { BALANCE_CONFIG, computeSeasonState } from './balance.js';
 import { birdVisuals } from './birds.js';
 import { dolphinVisuals } from './dolphin.js';
 import { fishVisuals, waterAt } from './fish.js';
@@ -242,17 +243,83 @@ export function createRenderer(canvas, world, camera, view) {
     const list = [];
     const margin = RENDER_CONFIG.cullMarginPx;
     for (const object of map.objects) {
+      const current = state.objects[object.id];
+      if (current?.state === 'gone') continue;
       if (bounds) {
         const ax = object.anchor.x;
         const ay = object.anchor.y;
         if (ax + margin < bounds.left || ax - margin > bounds.right
           || ay + margin < bounds.top || ay - margin * 2 > bounds.bottom) continue;
       }
-      const current = state.objects[object.id];
       const asset = assets.registry.get(current.art || object.states?.[current.state] || object.assetId);
       list.push(describeSprite(object, asset, undefined, object.anchor, object.decorative ? null : 'object'));
     }
     return list;
+  }
+
+  function drawCustomPaths(bounds) {
+    const paths = state.paths;
+    if (!paths?.length) return;
+    const paved = Boolean(state.abilities?.advanced_construction);
+    context.save();
+    for (const tile of paths) {
+      const px = tile.x * tileSize;
+      const py = tile.y * tileSize;
+      if (bounds && (px + tileSize < bounds.left || py + tileSize < bounds.top || px > bounds.right || py > bounds.bottom)) continue;
+      if (paved || tile.style === 'stone') {
+        context.fillStyle = '#8b8378';
+        context.fillRect(px + 1, py + 1, tileSize - 2, tileSize - 2);
+        context.fillStyle = '#aba396';
+        context.fillRect(px + 2, py + 2, 5, 5);
+        context.fillRect(px + 9, py + 2, 5, 5);
+        context.fillRect(px + 2, py + 9, 5, 5);
+        context.fillRect(px + 9, py + 9, 5, 5);
+        context.fillStyle = '#c5bdb0';
+        context.fillRect(px + 3, py + 3, 2, 2);
+        context.fillRect(px + 10, py + 10, 2, 2);
+      } else {
+        context.fillStyle = '#b4925e';
+        context.fillRect(px + 1, py + 1, tileSize - 2, tileSize - 2);
+        context.fillStyle = '#c6a773';
+        context.fillRect(px + 2, py + 2, tileSize - 4, tileSize - 4);
+        context.fillStyle = '#9c7b4c';
+        context.fillRect(px + 3, py + 4, 2, 1);
+        context.fillRect(px + 10, py + 11, 2, 1);
+        context.fillRect(px + 11, py + 5, 1, 2);
+      }
+    }
+    context.restore();
+  }
+
+  function drawRespawnMarkers(bounds) {
+    const sites = world.respawnSites;
+    if (!sites) return;
+    context.save();
+    for (const object of map.objects) {
+      const current = state.objects[object.id];
+      if (current?.state !== 'gone' || !current.regrowAt) continue;
+      const isTree = sites.trees?.has(object.id);
+      const isStone = sites.stones?.has(object.id);
+      if (!isTree && !isStone) continue;
+      const { x, y } = tileToWorld(object.tile, tileSize);
+      if (bounds && (x + 12 < bounds.left || y + 12 < bounds.top || x - 12 > bounds.right || y - 12 > bounds.bottom)) continue;
+      if (isTree) {
+        context.fillStyle = '#6f4e2e';
+        context.fillRect(Math.round(x - 1), Math.round(y - 2), 2, 4);
+        context.fillStyle = '#6ba34f';
+        context.fillRect(Math.round(x - 3), Math.round(y - 5), 6, 3);
+        context.fillStyle = '#8bc462';
+        context.fillRect(Math.round(x - 2), Math.round(y - 6), 4, 2);
+      } else {
+        context.fillStyle = '#5e5c57';
+        context.fillRect(Math.round(x - 4), Math.round(y - 2), 8, 4);
+        context.fillStyle = '#8b877f';
+        context.fillRect(Math.round(x - 3), Math.round(y - 3), 5, 3);
+        context.fillStyle = '#a8a399';
+        context.fillRect(Math.round(x - 2), Math.round(y - 3), 2, 1);
+      }
+    }
+    context.restore();
   }
 
   function villagers() {
@@ -369,11 +436,12 @@ export function createRenderer(canvas, world, camera, view) {
       const asset = assets.registry.get(entity.assetId);
       const animation = entity.animation;
       const aquatic = fishVisuals(entity) || dolphinVisuals(entity) || turtleVisuals(entity);
+      const isHuntable = Object.hasOwn(BALANCE_CONFIG.animals.huntable, asset.key);
       const sprite = describeSprite(entity, asset, {
         animation, direction: entity.direction,
         frame: entity.land?.frame ?? aquatic?.frame ?? entity.bird?.animationFrame ?? frameAt(asset.animations[animation],
           entity.bird ? entity.bird.animTime ?? 0 : state.time.seconds),
-      }, entity.position);
+      }, entity.position, isHuntable && !entity.penId ? 'wildlife' : null);
       const bird = birdVisuals(entity, asset);
       sprite.opacity = wildlifeOpacity(entity);
       sprite.y += entity.ecology?.sink || 0;
@@ -533,6 +601,18 @@ export function createRenderer(canvas, world, camera, view) {
 
   function drawPreview() {
     const preview = view.placement;
+    if (view.pathMode && view.pathHover) {
+      const { x, y } = view.pathHover;
+      const existing = state.paths?.some(p => p.x === x && p.y === y);
+      const canWalk = walkable(world.collision, { x, y }) && ['grass', 'dirt', 'sand'].includes(map.terrainGrid[y]?.[x]);
+      context.save();
+      context.fillStyle = existing ? '#f2c16680' : canWalk ? '#8fe19070' : '#ef796590';
+      context.fillRect(x * tileSize, y * tileSize, tileSize, tileSize);
+      context.strokeStyle = existing ? '#ffe8a3' : canWalk ? '#e9e4bf' : '#f8b09b';
+      context.lineWidth = 1;
+      context.strokeRect(x * tileSize + 0.5, y * tileSize + 0.5, tileSize - 1, tileSize - 1);
+      context.restore();
+    }
     if (!preview) return;
     const { origin, tiles, entrances, allowed } = preview;
     const asset = orientedBuilding(preview.asset, preview.rotation);
@@ -701,11 +781,15 @@ export function createRenderer(canvas, world, camera, view) {
       const sh = ey - sy;
       if (sw > 0 && sh > 0) context.drawImage(terrainSource, sx, sy, sw, sh, sx, sy, sw, sh);
     }
+    drawCustomPaths(bounds);
+    drawRespawnMarkers(bounds);
     const atmosphere = computeAtmosphere(state.time.minutes, state.weather, state.time.seconds);
+    const season = computeSeasonState(state.time.day);
     const clouds = sampleClouds(map.meta, atmosphere, state.time.seconds, camera.zoom);
     hits = [];
     const scenery = objects(bounds);
     const villagersOnMap = villagers();
+    const collectibleSprites = collectibles();
     const foreground = [];
     const flatScenery = [];
     const tallScenery = [];
@@ -716,8 +800,12 @@ export function createRenderer(canvas, world, camera, view) {
         sprite.sway = Math.round(Math.sin(phase) * (wind * (2.2 + gust * 1.6)));
       }
       if (sprite.entity.canopy) foreground.push(sprite);
-      if (sprite.entity.layer === 'ground-decoration' && sprite.entity.type !== 'tall_grass') flatScenery.push(sprite);
-      else tallScenery.push(sprite);
+      // Render bridges and flat ground decorations underneath dynamic entities so villagers never clip behind bridges.
+      if (sprite.entity.type === 'bridge' || (sprite.entity.layer === 'ground-decoration' && sprite.entity.type !== 'tall_grass')) {
+        flatScenery.push(sprite);
+      } else {
+        tallScenery.push(sprite);
+      }
     }
     const animals = creatures();
     const overCanopy = sprite => {
@@ -736,19 +824,25 @@ export function createRenderer(canvas, world, camera, view) {
       const pos = grave.position || tileToWorld(grave.tile, tileSize);
       return describeSprite(grave, asset, null, pos, 'grave');
     });
-    const entities = [...tallScenery,
-      ...crops(), ...buildings(), ...graves, ...villagersOnMap.filter(sprite => sprite.entity.id !== view.drag?.id),
-      ...animals.filter(sprite => !overCanopy(sprite) && !sprite.aquatic?.submerged), ...collectibles()];
+    const staticAndWorldEntities = [...tallScenery,
+      ...crops(), ...buildings(), ...graves,
+      ...animals.filter(sprite => !sprite.entity.penId && !overCanopy(sprite) && !sprite.aquatic?.submerged)];
+    const pennedAnimals = animals.filter(sprite => Boolean(sprite.entity.penId));
+    const activeVillagers = villagersOnMap.filter(sprite => sprite.entity.id !== view.drag?.id);
     for (const sprite of flatScenery) paintSprite(sprite, bounds);
     for (const sprite of animals) if (sprite.bird) drawContactShadow(sprite, sprite.bird, '#1b1926', atmosphere.shadow);
     const terrainEffects = world.groundParticles.map(particle => ({ particle, depth: particle.groundY, x: particle.x }));
-    for (const item of [...entities, ...terrainEffects].sort((a, b) => a.depth - b.depth || a.x - b.x)) {
+    for (const item of [...staticAndWorldEntities, ...terrainEffects].sort((a, b) => a.depth - b.depth || a.x - b.x)) {
       if (item.particle) drawGroundParticle(item.particle);
       else {
         if (item.ground) drawContactShadow(item, item.ground, '#302a23', atmosphere.shadow);
         paintSprite(item, bounds);
-        if (item.baby) paintHeldBaby(item, bounds);
       }
+    }
+    // Penned animals draw cleanly above their Animal Pen interior.
+    for (const sprite of pennedAnimals.sort((a, b) => a.depth - b.depth || a.x - b.x)) {
+      if (sprite.ground) drawContactShadow(sprite, sprite.ground, '#302a23', atmosphere.shadow);
+      paintSprite(sprite, bounds);
     }
     for (const sprite of foreground) {
       drawSway(image(`canopy:${sprite.asset.id}`, () => assets.canopySvg(sprite.asset.id)), sprite);
@@ -757,17 +851,36 @@ export function createRenderer(canvas, world, camera, view) {
     drawShoreRipples();
     drawFishingActivity(bounds);
     drawFishParticles(true);
+    // Collectibles always render above static scenery and canopies (fixes butterfly/object occlusion).
+    for (const sprite of collectibleSprites.sort((a, b) => a.depth - b.depth || a.x - b.x)) {
+      paintSprite(sprite, bounds);
+    }
+    // Villager layer always renders on top of bridges, static scenery, buildings, and canopies.
+    for (const sprite of activeVillagers.sort((a, b) => a.depth - b.depth || a.x - b.x)) {
+      if (sprite.ground) drawContactShadow(sprite, sprite.ground, '#302a23', atmosphere.shadow);
+      paintSprite(sprite, bounds);
+      if (sprite.baby) paintHeldBaby(sprite, bounds);
+    }
     for (const sprite of animals) if (overCanopy(sprite)) paintSprite(sprite, bounds);
     drawCloudLayer(context, clouds, bounds, 'shadow');
     drawWeatherParticles(context, map, bounds, atmosphere, state.time.seconds);
     drawCloudLayer(context, clouds, bounds, 'body');
     drawAtmosphereOverlay(context, width, height, atmosphere);
+    if (season.event?.tint) {
+      context.save();
+      context.setTransform(1, 0, 0, 1, 0, 0);
+      context.fillStyle = season.event.tint;
+      context.fillRect(0, 0, width, height);
+      context.restore();
+      context.setTransform(camera.zoom * scale, 0, 0, camera.zoom * scale, camera.x * scale, camera.y * scale);
+    }
     drawNightLights(context, world, atmosphere, bounds);
     drawRain(context, width, height, state.time.seconds, scale, atmosphere);
-    if (view.settings?.lightning) drawDistantLightning(context, width, height, atmosphere.rain, state.time.seconds);
+    const stormRain = season.eventId === 'lightning_storm' ? Math.max(0.85, atmosphere.rain) : atmosphere.rain;
+    if (view.settings?.lightning || season.eventId === 'lightning_storm') drawDistantLightning(context, width, height, stormRain, state.time.seconds);
     if (view.mode && view.mode !== 'playing') return;
     drawPreview();
-    const sprites = [...flatScenery, ...entities];
+    const sprites = [...flatScenery, ...staticAndWorldEntities, ...pennedAnimals, ...collectibleSprites, ...activeVillagers];
     drawDebug(sprites);
     const selected = sprites.find(sprite => sprite.entity.id === view.selectedVillager);
     if (selected) {
@@ -1032,7 +1145,9 @@ export function createRenderer(canvas, world, camera, view) {
     if (exactVillager) return exactVillager;
     const exactButterfly = find('collectible', sprite => sprite.butterfly);
     if (exactButterfly) return exactButterfly;
-    const object = find('building') || find('grave') || find('crop') || find('collectible') || find('object');
+    const exactCollectible = find('collectible');
+    if (exactCollectible) return exactCollectible;
+    const object = find('wildlife') || find('building') || find('grave') || find('crop') || find('object');
     const nearbyButterfly = hits.findLast(({ butterfly, entity }) => butterfly && !entity.id.startsWith('preview_')
       && (Math.hypot(position.x - butterfly.x, position.y - butterfly.y) <= 10
         || Math.hypot(position.x - entity.position.x, position.y - entity.position.y) <= 8));

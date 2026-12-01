@@ -21,7 +21,7 @@ export function createMusicPlayer({
       const audio = createAudio();
       audio.loop = true;
       audio.volume = 0;
-      audio.src = `/assets/music/${track}-music.mp3`;
+      audio.src = `./assets/music/${track}-music.mp3`;
       channels.set(track, { audio, gain: 0 });
     }
     return channels.get(track);

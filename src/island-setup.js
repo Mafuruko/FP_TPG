@@ -1,6 +1,9 @@
+import { BALANCE_CONFIG, createInitialAnimalEcology, difficultyScale } from './balance.js';
+
 export const islandNameLimit = 36;
 export const villagerNameLimit = 24;
 const founderSexes = ['female', 'male'];
+const validDifficulties = Object.keys(BALANCE_CONFIG.difficulties);
 
 export const founderChoices = {
   bodyStyle: { label: 'Body', options: [['style_01', 'Style 1'], ['style_02', 'Style 2']] },
@@ -15,6 +18,7 @@ export const founderColors = { primaryColor: 'Outfit color', secondaryColor: 'Tr
 export function createIslandDraft(template) {
   return {
     name: 'Stormbay Island',
+    difficulty: BALANCE_CONFIG.defaultDifficulty,
     villagers: template.villagers.slice(0, 2).map(({ name, appearance }, index) => ({
       name,
       sex: founderSexes[index],
@@ -45,7 +49,12 @@ export function createStartingIsland(template, draft) {
       || !Object.keys(founderColors).every(key => /^#[\da-f]{6}$/i.test(founder[key]))) return null;
   }
   const state = structuredClone(template);
+  const difficulty = validDifficulties.includes(draft.difficulty) ? draft.difficulty : BALANCE_CONFIG.defaultDifficulty;
+  const scale = difficultyScale(difficulty);
   state.world.name = name;
+  state.world.difficulty = difficulty;
+  state.resources.food = Math.max(28, Math.round(780 * scale));
+  state.animalEcology = createInitialAnimalEcology(difficulty);
   state.villagers = state.villagers.slice(0, 2).map((base, index) => ({
     ...base,
     name: cleanName(draft.villagers[index].name, villagerNameLimit),

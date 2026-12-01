@@ -1,10 +1,10 @@
-import * as island from '/studio/island.js';
-import * as character from '/studio/character.js';
-import * as building from '/studio/building.js';
-import * as collectible from '/studio/collectible.js';
-import * as resource from '/studio/resource.js';
-import * as wildlife from '/studio/wildlife.js';
-import * as studioUI from '/studio/ui.js';
+import * as island from '../studio/island.js';
+import * as character from '../studio/character.js';
+import * as building from '../studio/building.js';
+import * as collectible from '../studio/collectible.js';
+import * as resource from '../studio/resource.js';
+import * as wildlife from '../studio/wildlife.js';
+import * as studioUI from '../studio/ui.js';
 import { createAssets } from './assets.js';
 import { screenToWorld, tileToWorld, worldToScreen, worldToTile } from './geometry.js';
 import { clampZoom, createCameraController } from './camera-controls.js';
@@ -67,7 +67,8 @@ const keyboardControls = 'input, select, textarea, [contenteditable], [role="tab
 const devOnEntry = new URLSearchParams(location.search).get('debug') === '1';
 const view = {
   selectedVillager: null, selectedObject: null, debug: false, mode: 'menu', settings,
-  overlays: new Set(), placementType: null, placement: null, drag: null, storyBeacon: null,
+  overlays: new Set(), placementType: null, placement: null, movingSiteId: null,
+  pathMode: false, pathHover: null, drag: null, storyBeacon: null,
 };
 const renderer = createRenderer(canvas, world, renderCamera, view);
 const center = () => ({ x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 });
@@ -552,7 +553,7 @@ function command(position, sendToVillager = false) {
     return;
   }
   if (hit?.hit === 'building' && (!villager || hit.entity.state === 'completed'
-    && ['farm_building', 'school', 'collection_hut', 'healing_hut', 'crafting_hut', 'food_storage'].includes(hit.entity.type))) {
+    && ['farm_building', 'school', 'collection_hut', 'healing_hut', 'crafting_hut', 'food_storage', 'animal_pen'].includes(hit.entity.type))) {
     ui.showBuilding(hit.entity.id);
     return;
   }
@@ -565,6 +566,7 @@ function command(position, sendToVillager = false) {
       const puzzle = landmarks[hit.entity.puzzleId];
       if (puzzle) ui.notify(puzzle.hint);
       else if (hit.hit === 'grave') ui.showMemorial(hit.entity.id);
+      else if (hit.hit === 'wildlife') ui.notify('Select or drop a villager onto wild animals to hunt (requires Hunting), or shelter them in an Animal Pen.');
       else if (hit.hit === 'collectible') ui.notify('Drop a villager on this find to collect it.');
       return;
     }
@@ -628,12 +630,15 @@ function updateDragPosition() {
 function updateActionHint(now) {
   if (view.placementType && view.placement && view.mode === 'playing' && !storyDirector.isBlocking()) {
     const { origin, allowed, reason, snapped } = view.placement;
-    const cost = construction[view.placementType];
+    const moving = Boolean(view.movingSiteId);
+    const cost = moving ? {} : construction[view.placementType];
+    const affordable = moving || world.resources.canAfford(cost);
     const point = worldToScreen(tileToWorld(origin, size), renderCamera);
-    setActionHint({ label: reason || (!world.resources.canAfford(cost) ? 'Need ' + costLabel(cost)
-      : (snapped ? 'Nearest clear site · ' : 'Valid site · ') + costLabel(cost)),
-      icon: allowed && world.resources.canAfford(cost) ? 'icon_build' : 'icon_warn' });
-    dropHint.dataset.issue = String(!allowed || !world.resources.canAfford(cost));
+    setActionHint({ label: reason || (!affordable ? 'Need ' + costLabel(cost)
+      : moving ? (snapped ? 'Nearest clear site · Move (Free)' : 'Move here (Free)')
+        : (snapped ? 'Nearest clear site · ' : 'Valid site · ') + costLabel(cost)),
+      icon: allowed && affordable ? 'icon_build' : 'icon_warn' });
+    dropHint.dataset.issue = String(!allowed || !affordable);
     dropHint.hidden = false;
     const margin = dropHint.offsetWidth / 2 + 8;
     dropHint.style.left = `${Math.round(Math.max(margin, Math.min(canvas.clientWidth - margin, point.x)))}px`;
@@ -737,7 +742,7 @@ canvas.addEventListener('pointerdown', event => {
     }
   }
   if (pointer || pinchState || (event.button !== 0 && event.button !== 2 && event.button !== 1)) return;
-  const hit = !view.placementType && event.button === 0 ? renderer.pick(screenToWorld(start, renderCamera)) : null;
+  const hit = !view.placementType && !view.pathMode && event.button === 0 ? renderer.pick(screenToWorld(start, renderCamera)) : null;
   const villager = hit?.hit === 'villager' ? hit.entity : null;
   pointer = { id: event.pointerId, start, screen: start, x: camera.x, y: camera.y, villager, moved: false, button: event.button };
   if (villager) pointer.holdTimer = setTimeout(liftVillager, event.pointerType === 'touch' ? 240 : 175);
@@ -770,10 +775,12 @@ canvas.addEventListener('pointermove', event => {
     }
     if (pointer.moved && pointer.villager) liftVillager();
   }
-  if (view.placementType) {
+  if (view.pathMode) {
+    view.pathHover = worldToTile(screenToWorld(screen, renderCamera), size);
+  } else if (view.placementType) {
     const definition = assets.buildings.find(building => building.type === view.placementType);
     const tile = worldToTile(screenToWorld(screen, renderCamera), size);
-    view.placement = suggestPlacement(world, definition, tile);
+    view.placement = suggestPlacement(world, definition, tile, view.movingSiteId);
   }
 });
 
@@ -794,19 +801,28 @@ canvas.addEventListener('pointerup', event => {
   clearPointer(true);
   if (button !== 0 || (moved && !villager)) return;
   const position = screenToWorld(canvasPosition(event), renderCamera);
+  if (view.pathMode) {
+    const tile = worldToTile(position, size);
+    const error = gameplay.togglePath(tile);
+    if (error) ui.notify(error);
+    return;
+  }
   if (view.placementType) {
     const tile = worldToTile(position, size);
     const definition = assets.buildings.find(building => building.type === view.placementType);
-    const preview = suggestPlacement(world, definition, tile);
+    const preview = suggestPlacement(world, definition, tile, view.movingSiteId);
     view.placement = preview;
     if (event.pointerType === 'touch') {
       const previous = view.placementTouch;
       view.placementTouch = preview.origin;
       if (previous?.x !== preview.origin.x || previous?.y !== preview.origin.y) return;
     }
-    const error = gameplay.place(view.placementType, preview.origin);
+    const error = view.movingSiteId
+      ? gameplay.moveBuilding(view.movingSiteId, preview.origin, preview.rotation)
+      : gameplay.place(view.placementType, preview.origin);
     if (error) ui.notify(error);
     else {
+      view.movingSiteId = null;
       view.placementType = null;
       view.placement = null;
       view.placementTouch = null;
@@ -870,7 +886,11 @@ window.addEventListener('keydown', event => {
       const { id } = pointer;
       clearPointer();
       if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
-    } else if (view.placement || view.placementType) {
+    } else if (view.pathMode) {
+      view.pathMode = false;
+      view.pathHover = null;
+    } else if (view.placement || view.placementType || view.movingSiteId) {
+      view.movingSiteId = null;
       view.placementType = null;
       view.placement = null;
     } else ui.closeMenu();

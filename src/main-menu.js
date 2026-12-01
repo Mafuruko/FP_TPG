@@ -1,5 +1,6 @@
 import { bindPreferences, renderPreferences } from './preferences.js';
 import { founderAppearance, founderChoices, founderColors, islandNameLimit, villagerNameLimit } from './island-setup.js';
+import { BALANCE_CONFIG, difficultyConfig } from './balance.js';
 
 const escape = value => String(value).replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -74,7 +75,7 @@ export function createMainMenu(root, { saves, preferences, fullscreenSupported, 
         const occupied = slot.savedAt !== undefined;
         return `<article class="island-slot">
           <div><small>Slot ${slot.id}</small><h3>${occupied ? escape(slot.name) : 'Empty Island'}</h3>
-          ${occupied ? `<p>Day ${slot.day} · ${slot.villagers} ${slot.villagers === 1 ? 'villager' : 'villagers'}</p>` : ''}</div>
+          ${occupied ? `<p>Day ${slot.day} · ${escape(difficultyConfig(slot.difficulty).label)} · ${slot.villagers} ${slot.villagers === 1 ? 'villager' : 'villagers'}</p>` : ''}</div>
           <div class="island-slot-actions">
             ${occupied
               ? button('Load', 'load', { id: slot.id, primary: true })
@@ -147,10 +148,20 @@ export function createMainMenu(root, { saves, preferences, fullscreenSupported, 
   }
 
   function setupForm() {
+    const activeDifficulty = difficultyConfig(setup.draft.difficulty);
     return `<h2 class="gu-title" id="island-title">${icon('villagers', 24)} Start a New Island</h2>
       <form class="island-setup-form">
         <label class="founder-field island-name-field">Island name<input type="text" name="island-name" required maxlength="${islandNameLimit}"
           value="${escape(setup.draft.name)}" autocomplete="off"></label>
+        <div class="island-difficulty-field">
+          <label class="founder-field">Difficulty
+            <select name="island-difficulty">
+              ${Object.values(BALANCE_CONFIG.difficulties).map(diff =>
+                `<option value="${diff.id}" ${diff.id === activeDifficulty.id ? 'selected' : ''}>${diff.label} (${diff.scale.toFixed(1)}× economy)</option>`).join('')}
+            </select>
+          </label>
+          <p class="island-difficulty-note" data-difficulty-note>${escape(activeDifficulty.summary)}</p>
+        </div>
         <div class="island-founders">${setup.draft.villagers.map((founder, index) => `
           <fieldset class="island-founder" data-founder="${index}">
             <legend>${optionLabel(founder.sex)} Villager</legend>
@@ -231,13 +242,24 @@ export function createMainMenu(root, { saves, preferences, fullscreenSupported, 
     const field = event.target;
     if (!setup || !field.closest('.island-setup-form')) return;
     if (field.name === 'island-name') setup.draft.name = field.value;
-    else {
+    else if (field.name === 'island-difficulty') {
+      setup.draft.difficulty = field.value;
+      const note = root.querySelector('[data-difficulty-note]');
+      if (note) note.textContent = difficultyConfig(field.value).summary;
+    } else {
       const card = field.closest('[data-founder]');
       const founder = setup.draft.villagers[Number(card.dataset.founder)];
       founder[field.name] = field.value;
       if (field.name !== 'name') updateFounder(card, founder, field.name);
     }
     if (field.type === 'text') field.setCustomValidity('');
+  });
+  root.addEventListener('change', event => {
+    const field = event.target;
+    if (!setup || field.name !== 'island-difficulty') return;
+    setup.draft.difficulty = field.value;
+    const note = root.querySelector('[data-difficulty-note]');
+    if (note) note.textContent = difficultyConfig(field.value).summary;
   });
   root.addEventListener('submit', event => {
     if (!setup || !event.target.matches('.island-setup-form')) return;

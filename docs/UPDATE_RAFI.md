@@ -194,3 +194,39 @@ Each entry lists the changes and the verification checks for that patch.
 3. Select any villager, click **Stop Moving** to freeze them for 20 seconds, click **Find Me** to pan and zoom to them, grab them from the expanded hitbox, and verify the 3 action buttons share equal 1/3 widths.
 4. Open **Achievements → Challenges** and test **Solo 100d Gold**, **Speedrun <100d**, and **Flawless 100d** (via `?debug=1` → **Dev Mode → Story & Wipe**) to verify the Golden Villager recolor, the 10x Speed Champion promotion picker, and Dev Mode unlock.
 5. Run `npm test` and confirm all 56 automated tests pass.
+
+
+---
+
+## Patch 12 — Survival Economy Overhaul, Difficulty Modes, 10-Day Seasons, Animal Pen, Customization QOL, Layer Fixes, and Deployment Fix
+**Files:** `src/balance.js`, `src/assets.js`, `src/progression.js`, `src/world.js`, `src/gameplay.js`, `src/wildlife-director.js`, `src/island-setup.js`, `src/save.js`, `src/render.js`, `src/ui.js`, `src/main-menu.js`, `src/main.js`, `game.css`, `index.html`, `src/music.js`, `tools/serve.js`, `tools/build-static.js`, `package.json`, `tests/balance-features.test.js`, `tests/foundation.test.js`
+
+### Summary
+- **Food Economy Balance:**
+  - Wild berry bushes disappear permanently (`state: 'gone'`) when depleted and drop **Berry Seeds**. Farmed berries (`berry` crop) consume 1 Berry Seed on initial planting, yield significantly less food per harvest, and regrow automatically.
+  - Wild huntable land animals (`deer`, `rabbit`, `crab`) yield large food hauls when hunted (`hunt` ability) and never respawn once their wild pool reaches 0 (fish still respawn). Added a custom **Animal Pen** building (`animal_pen`) where sheltered animals cost 0 upkeep, cannot be hunted, can be bred with Food, and can be released back onto the island.
+  - Fishing success chance decreases with each cast on the same day (`dailyFishingChance`) and resets each morning.
+- **Knowledge (Tech Point) Economy:**
+  - Redesigned `researchProjects` with steeper Knowledge costs (`10 -> 20 -> 28 -> 36 -> 50 -> 55 -> 65 -> 85 -> 110`) and high-impact QOL/feature unlocks (`hunt`, `crop_protection`, `storm_resilience`, `master_logistics`).
+  - Disabled Campfire Knowledge generation after unlocking **Healing** (`heal`), making the **Research Hut** the sole Knowledge source thereafter.
+- **Difficulty Modes & 10-Day Seasons/Events:**
+  - Added **Easy (`2.0x`)**, **Medium (`1.0x`)**, and **Hard (`0.5x`)** economy scales to New Island setup and save slots, controlling item drops, chances, and destroy refunds (`100% / 50% / 0%`).
+  - Added a repeating 20-day season cycle: **10-day Calm Season** followed by a **10-day Challenge Event** rotating through **Dry Season**, **Plague**, **Infested Crops**, and **Lightning Storm**, with canvas visual tints, HUD countdown, and tech mitigations.
+- **Depleting Trees & Stone with Dedicated Respawn Sites:**
+  - Depleted trees and stone deposits disappear (`state: 'gone'`) and clear collision; designated forest groves and quarry deposits regrow after a few days (scaled by difficulty).
+- **Island Customization QOL:**
+  - Added a **Path Tool** (`1 Wood` per tile, +25% to +38% villager walk speed on paths, paved automatically after Advanced construction).
+  - Added free **Move Building** and difficulty-scaled **Destroy Building** (`100% / 50% / 0%` refund) to all player-built structures while keeping fixed landmarks locked.
+- **Render Layer Bugs & Deployment Fix:**
+  - Fixed bridge occlusion by drawing bridges in `flatScenery` and rendering villagers in the top entity layer.
+  - Fixed collectible/butterfly occlusion by drawing collectibles after static scenery and tree canopies.
+  - Fixed deployment 404/subpath issues by switching `index.html`, `src/main.js`, and `src/music.js` to relative paths, updating `tools/serve.js` to support `PORT` / `0.0.0.0` / `204` favicon, and adding `npm run build:static` (`tools/build-static.js`).
+
+### What to check
+1. Start a new island and choose **Easy (2.0x)**, **Medium (1.0x)**, or **Hard (0.5x)** in the setup form.
+2. Deplete a wild berry bush and confirm it disappears permanently and drops a **Berry Seed**; plant farmed berries on a farm plot and confirm low yield with automatic regrowth.
+3. Unlock **Healing** (`10 Knowledge`) and confirm Campfire research stops and instructs you to build a **Research Hut**.
+4. Unlock **Hunting**, build an **Animal Pen**, shelter a wild pair, breed them with Food, confirm penned animals cannot be hunted, then release one and hunt it for large Food.
+5. Open **Buildings**, toggle **Path (1W)** to place/remove path tiles, and open any placed building to test **Move (Free)** and **Destroy** (checking 100%/50%/0% refund by difficulty).
+6. Confirm villagers render cleanly above the bridge and butterflies render above trees and canopies.
+7. Run `npm test` and `npm run build:static` and confirm all automated tests pass.

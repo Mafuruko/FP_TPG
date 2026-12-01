@@ -5,7 +5,8 @@ import { readStudioModules } from './studios.js';
 
 const root = new URL('../', import.meta.url);
 const types = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', mp3: 'audio/mpeg' };
-const port = Number(process.env.ISLAND_PORT || 8080);
+const port = Number(process.env.ISLAND_PORT || process.env.PORT || 8080);
+const host = process.env.ISLAND_HOST || (process.env.PORT ? '0.0.0.0' : '127.0.0.1');
 let studioRead;
 
 function studioModules() {
@@ -16,6 +17,10 @@ function studioModules() {
 createServer(async (request, response) => {
   try {
     const path = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
+    if (path === '/favicon.ico') {
+      response.writeHead(204).end();
+      return;
+    }
     const generated = /^\/studio\/([a-z]+)\.js$/.exec(path);
     const studioKey = path === '/studio/ui.css' ? 'uiCss' : generated?.[1];
     if (studioKey) {
@@ -33,7 +38,7 @@ createServer(async (request, response) => {
     }
 
     const file = path === '/' ? 'index.html' : path.slice(1);
-    if (!/^(index\.html|game\.css|src\/[a-z-]+\.js|assets\/music\/[a-z-]+\.mp3)$/.test(file)) {
+    if (!/^(index\.html|game\.css|src\/[a-z0-9_-]+\.js|assets\/music\/[a-z0-9_-]+\.mp3)$/.test(file)) {
       response.writeHead(404).end();
       return;
     }
@@ -60,4 +65,4 @@ createServer(async (request, response) => {
   } catch (error) {
     response.writeHead(error.code === 'ENOENT' ? 404 : 400).end();
   }
-}).listen(port, '127.0.0.1', () => console.log(`Island sandbox: http://localhost:${port}`));
+}).listen(port, host, () => console.log(`Island sandbox: http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`));

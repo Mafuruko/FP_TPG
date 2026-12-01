@@ -12,6 +12,7 @@ import { renderDevActionsHtml, runDevAction } from './dev-tools.js';
 import { createMusicPlayer } from './music.js';
 import { bindPreferences, renderPreferences } from './preferences.js';
 import { foodSecurity, illnessSeverity, survival, timeToMilestone } from './survival.js';
+import { BALANCE_CONFIG, computeSeasonState, destroyRefundRate, difficultyConfig } from './balance.js';
 import {
   ACHIEVEMENT_DEFS, CHALLENGE_DEFS, FEATURE_GUIDE_MAP, FEATURE_GUIDES,
   findNearestResource, getActiveChapter, landmarkAnchor, STORY_CONFIG,
@@ -33,7 +34,9 @@ const panelIcons = {
   guide: 'curious', family: 'love', memorial: 'info', 'building-detail': 'build', farm: 'work',
 };
 const researchIcons = {
-  heal: 'health', farm: 'hunger', fish: 'discovery', advanced_construction: 'build', ancient_knowledge: 'knowledge',
+  heal: 'health', farm: 'hunger', hunt: 'work', fish: 'discovery',
+  advanced_construction: 'build', crop_protection: 'hunger', storm_resilience: 'health',
+  master_logistics: 'work', ancient_knowledge: 'knowledge',
 };
 const collectionTabs = [
   ['seashell', 'Shells'],
@@ -313,10 +316,17 @@ export function createUI(world, view, actions) {
 
   function refreshStatus() {
     const { daily, reserve, status } = foodSecurity(state);
-    const forecast = daily ? `${daily.toFixed(1)} food/day · ${reserve.toFixed(1)} days stored${status === 'steady' ? '' : status === 'critical' ? ' · Critical' : ' · Low'}` : '';
+    const season = computeSeasonState(state.time.day);
+    const diff = difficultyConfig(state);
+    const seeds = state.world.berrySeeds || 0;
+    const seasonTag = `${season.label} (${season.daysRemaining}d)`;
+    const forecast = [
+      daily ? `${daily.toFixed(1)} food/day · ${reserve.toFixed(1)}d stored${status === 'steady' ? '' : status === 'critical' ? ' · Critical' : ' · Low'}` : '',
+      `${diff.label} · ${seasonTag}${seeds ? ` · Seeds: ${seeds}` : ''}`,
+    ].filter(Boolean).join(' · ');
     if (foodForecast.textContent !== forecast) {
       foodForecast.textContent = forecast;
-      foodForecast.dataset.status = status;
+      foodForecast.dataset.status = season.eventId ? (status === 'critical' ? 'critical' : 'low') : status;
       hudWindows.syncWidget('resources');
     }
     const { time, weather } = state;
@@ -513,6 +523,7 @@ export function createUI(world, view, actions) {
       <div class="compact-tabs" role="tablist">
         <button type="button" class="gu-btn ${buildingFilter === 'buildable' ? 'g' : 's'} compact-tab" data-act="bld-filter" data-arg="buildable">Build (${buildableList.length})</button>
         <button type="button" class="gu-btn ${buildingFilter === 'all' ? 'g' : 's'} compact-tab" data-act="bld-filter" data-arg="all">Gallery (${assets.buildings.length})</button>
+        <button type="button" class="gu-btn ${view.pathMode ? 'p' : 's'} compact-tab" data-act="toggle-path">${view.pathMode ? 'Exit Path' : 'Path (1W)'}</button>
       </div>
       <span class="compact-meta-badge">Sites: ${state.buildings.length}</span>
     </div>
@@ -554,7 +565,8 @@ export function createUI(world, view, actions) {
 
   function farmControls() {
     if (!state.crops.length) return '<p>Restore the freshwater spring to prepare the farm plots.</p>';
-    return `<p class="compact-desc">Changes apply on the next planting.</p><div class="plot-list">${state.crops.map((crop, index) => {
+    const seeds = state.world.berrySeeds || 0;
+    return `<p class="compact-desc">Changes apply on the next planting. Berry Seeds stored: <b>${seeds}</b> (farmed berries yield less, but regrow).</p><div class="plot-list">${state.crops.map((crop, index) => {
       const plan = crop.plannedCrop || crop.cropType;
       const served = nearbyBuilding(state, 'farm_building', crop.tile, economy.farmRange);
       const stage = crop.stage === 3 ? 'Ready to harvest' : crop.stage === 0 ? 'Ready to plant'
@@ -602,11 +614,50 @@ export function createUI(world, view, actions) {
     if (site.type === 'research_hut' && complete) {
       actions = '<p id="site-research-summary"></p>';
     }
+    if (site.type === 'animal_pen' && complete && world.gameplay) {
+      const inside = world.gameplay.penAnimals(site.id);
+      const cap = BALANCE_CONFIG.animals.penCapacity;
+      const pool = state.animalEcology?.wildPool || {};
+      const speciesRows = Object.entries(BALANCE_CONFIG.animals.huntable).map(([key, cfg]) => {
+        const countInPen = inside.filter(a => a.assetId === `wildlife_${key}`).length;
+        const wildLeft = pool[key] ?? 0;
+        const canCapture = inside.length < cap && wildLeft > 0;
+        const canBreed = inside.length < cap && countInPen >= 2 && state.resources.food >= cfg.breedFood && !((site.breedReadyAt || 0) > state.time.seconds);
+        return `<div class="pen-species-row">
+          <span><b>${cfg.label}</b> · In pen: ${countInPen} · Wild: ${wildLeft}</span>
+          <div class="row">
+            <button type="button" class="gu-btn s" data-act="pen-capture" data-arg="${site.id}:${key}" ${!canCapture ? 'disabled' : ''}>Shelter Wild</button>
+            <button type="button" class="gu-btn ${canBreed ? 'p' : 's'}" data-act="pen-breed" data-arg="${site.id}:${key}" ${!canBreed ? 'disabled' : ''}>Breed (${cfg.breedFood}F)</button>
+          </div>
+        </div>`;
+      }).join('');
+      const animalList = inside.length ? inside.map(animal => {
+        const asset = assets.registry.get(animal.assetId);
+        return `<div class="pen-animal-row">
+          <span>${escape(asset?.name || animal.assetId)} <small>(Safe · 0 upkeep)</small></span>
+          <button type="button" class="gu-btn s" data-act="pen-release" data-arg="${site.id}:${animal.id}">Take Out</button>
+        </div>`;
+      }).join('') : '<p class="compact-desc">No animals sheltered yet. Shelter wild pairs to breed them safely.</p>';
+      actions = `<div class="pen-panel">
+        <p class="compact-desc">Sheltered: <b>${inside.length}/${cap}</b> · 0 Food upkeep · Cannot be hunted inside pen.</p>
+        ${speciesRows}
+        <div class="pen-list">${animalList}</div>
+      </div>`;
+    }
+    const refundRate = destroyRefundRate(state);
+    const refundCost = Object.fromEntries(Object.entries(construction[site.type] || {})
+      .map(([k, v]) => [k, Math.floor(v * refundRate)]).filter(([, v]) => v > 0));
+    const destroyLabel = refundRate > 0 ? `Destroy (+${Math.round(refundRate * 100)}%: ${costLabel(refundCost)})` : 'Destroy (0% refund)';
+    const manageButtons = `<div class="row site-manage-actions">
+      <button type="button" class="gu-btn s" data-act="move-site" data-arg="${site.id}">Move (Free)</button>
+      <button type="button" class="gu-btn d" data-act="destroy-site" data-arg="${site.id}">${escape(destroyLabel)}</button>
+    </div>`;
     return `<div class="compact-card building-detail">
       <div class="bld-card-top"><div class="bld-preview-box">${img(definition.states[site.state].svg(), 'bld-thumb')}</div>
       <div class="bld-card-meta"><h3>${escape(definition.name)}</h3><p id="site-build-progress">${complete ? 'Complete' : (site.progress * 25) + '% built'}</p>
       <p>${escape(buildingRules[site.type].effect)}</p></div></div>
       ${!complete ? `<p><b id="site-builder-count">${workers.length}</b>/2 builders · ${escape(costLabel(construction[site.type]))} committed</p>` : ''}
+      ${manageButtons}
       ${actions}</div>`;
   }
 
@@ -622,7 +673,8 @@ export function createUI(world, view, actions) {
       <div class="research-grid">${projects.map(ability => {
         const project = researchProjects[ability.id];
         const unlocked = state.abilities[ability.id];
-        const flagReady = !project.flag || state.worldFlags[project.flag];
+        const flagReady = (!project.flag || state.worldFlags[project.flag])
+          && (!project.requiresAbility || state.abilities[project.requiresAbility]);
         const canLearn = !unlocked && flagReady && state.resources.knowledge >= project.cost;
         const iconName = researchIcons[ability.id] || 'research';
         return `<div class="research-tile ${unlocked ? 'is-done' : !flagReady ? 'is-locked' : ''}">
@@ -640,7 +692,9 @@ export function createUI(world, view, actions) {
         </div>`;
       }).join('')}</div>
     </div>
-    <p class="compact-footnote">Assign a villager to a lit campfire or Research Hut to earn Knowledge.</p>`;
+    <p class="compact-footnote">${state.abilities.heal
+      ? 'Campfire research is complete. Assign villagers to a Research Hut to earn Knowledge.'
+      : 'Earn Knowledge at the lit campfire or a Research Hut. After Healing, only the Research Hut produces Knowledge.'}</p>`;
   }
 
   function renderBook() {
@@ -1424,6 +1478,49 @@ export function createUI(world, view, actions) {
     } else if (act === 'bld-filter') {
       buildingFilter = arg;
       renderMenu();
+    } else if (act === 'toggle-path') {
+      view.pathMode = !view.pathMode;
+      view.pathHover = null;
+      view.placementType = null;
+      view.placement = null;
+      view.movingSiteId = null;
+      if (view.pathMode) {
+        setMenu(null);
+        notify('Path tool active (1 Wood per tile). Click ground to place or remove paths. Escape exits.');
+      } else renderMenu();
+    } else if (act === 'move-site') {
+      const site = state.buildings.find(b => b.id === arg);
+      if (!site) notify('Fixed landmarks cannot be moved.');
+      else {
+        view.pathMode = false;
+        view.movingSiteId = site.id;
+        view.placementType = site.type;
+        view.placementTouch = null;
+        setMenu(null);
+        notify('Choose a new clear footprint to move this building (free). Escape cancels.');
+      }
+    } else if (act === 'destroy-site') {
+      const err = world.gameplay.destroyBuilding(arg);
+      if (err) notify(err);
+      else {
+        activeSiteId = null;
+        setMenu('buildings');
+      }
+    } else if (act === 'pen-capture') {
+      const [siteId, species] = arg.split(':');
+      const err = world.gameplay.captureAnimalToPen(siteId, species);
+      if (err) notify(err);
+      renderMenu();
+    } else if (act === 'pen-breed') {
+      const [siteId, species] = arg.split(':');
+      const err = world.gameplay.breedInPen(siteId, species);
+      if (err) notify(err);
+      renderMenu();
+    } else if (act === 'pen-release') {
+      const [siteId, animalId] = arg.split(':');
+      const err = world.gameplay.releaseFromPen(siteId, animalId);
+      if (err) notify(err);
+      renderMenu();
     } else if (act === 'bld-select') {
       buildingType = arg;
       const states = assets.buildings.find(d => d.type === buildingType)?.states || {};
@@ -1491,6 +1588,8 @@ export function createUI(world, view, actions) {
     if (!button) return;
     if (button.dataset.villager) actions.selectVillager(button.dataset.villager);
     if (button.dataset.placement) {
+      view.pathMode = false;
+      view.movingSiteId = null;
       view.placementType = button.dataset.placement;
       view.placementTouch = null;
       setMenu(null);

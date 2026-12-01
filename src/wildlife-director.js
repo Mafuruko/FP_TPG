@@ -4,6 +4,7 @@ import { emitGroundDust, gaitPhase, groundContact, groundPosition, recordGroundT
 import { LandState, landWildlifeTuning } from './land-wildlife.js';
 import { neighbors, tileToWorld, worldToTile } from './geometry.js';
 import { TurtleState } from './turtle.js';
+import { BALANCE_CONFIG } from './balance.js';
 
 export const wildlifeTuning = {
   spawnDistance: [26, 160], despawnDistance: 230, turnOverEvery: 0.8, offscreenGrace: 0.55,
@@ -160,7 +161,7 @@ export function createWildlifeDirector(world, hooks, options = {}) {
   }
 
   function activeProp(prop) {
-    return !['stump', 'sapling', 'empty'].includes(state.objects[prop.id]?.state);
+    return !['stump', 'sapling', 'empty', 'gone'].includes(state.objects[prop.id]?.state);
   }
 
   function rustle(prop, position) {
@@ -184,8 +185,13 @@ export function createWildlifeDirector(world, hooks, options = {}) {
 
   function capAllows(asset, zone) {
     const rule = config.species[asset.key];
-    const matching = state.wildlife.filter(entity => entity.assetId === asset.id);
-    return state.wildlife.length < config.populationCap && matching.length < rule.cap
+    const wildOnly = state.wildlife.filter(entity => !entity.penId);
+    const matching = wildOnly.filter(entity => entity.assetId === asset.id);
+    if (Object.hasOwn(BALANCE_CONFIG.animals.huntable, asset.key) && state.animalEcology?.wildPool) {
+      const pool = state.animalEcology.wildPool[asset.key] ?? 0;
+      if (pool <= 0 || matching.length >= pool) return false;
+    }
+    return wildOnly.length < config.populationCap && matching.length < rule.cap
       && matching.filter(entity => entity.ecology?.zone === zone).length < (rule.zones?.[zone] ?? rule.cap);
   }
 
@@ -594,7 +600,7 @@ export function createWildlifeDirector(world, hooks, options = {}) {
   function update(elapsed) {
     if (!view || elapsed <= 0) return;
     clock += elapsed;
-    const group = state.wildlife.map(adopt).filter(Boolean);
+    const group = state.wildlife.filter(entity => !entity.penId).map(adopt).filter(Boolean);
     for (const actor of group) {
       const { entity, ecology, asset } = actor;
       ecology.age += elapsed;
@@ -623,7 +629,10 @@ export function createWildlifeDirector(world, hooks, options = {}) {
     const offset = Math.floor(random() * ordered.length);
     for (let i = 0; i < ordered.length; i++) {
       const asset = ordered[(i + offset) % ordered.length];
-      if (state.wildlife.filter(entity => entity.assetId === asset.id).length >= config.species[asset.key].cap) continue;
+      const freeCount = state.wildlife.filter(entity => !entity.penId && entity.assetId === asset.id).length;
+      if (freeCount >= config.species[asset.key].cap) continue;
+      if (Object.hasOwn(BALANCE_CONFIG.animals.huntable, asset.key) && state.animalEcology?.wildPool
+        && freeCount >= (state.animalEcology.wildPool[asset.key] ?? 0)) continue;
       if (addAnimal(asset, config.species[asset.key])) break;
     }
   }
