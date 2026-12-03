@@ -44,6 +44,10 @@ const studios = {
   wildlife: ['Wildlife Studio.html', '/* ---------- UI state ---------- */', `
     export { WILDLIFE, HABITAT_TYPES, getAnimalMetadata, idleAnim, renderAnimalSVG };
   `],
+  events: ['Island_Events_Studio.html', '/* ---------- preview ---------- */', `
+    export { meta };
+    export const sprite = (id, state, frame) => solo(id, state, frame, 1);
+  `],
 };
 
 function section(script, start, end) {

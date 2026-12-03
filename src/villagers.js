@@ -11,7 +11,7 @@ export const villagerWorkTuning = {
   cycleSeconds: 3.2, cycleEnergy: 6, restBelow: 45, restUntil: 76,
   lowFed: 35, tiredRate: 0.85, restRecovery: 13, shelteredRecovery: 17, restRadius: 6,
   retrySeconds: 4, decisionSeconds: 2, stopSeconds: 12, quietAtCamp: 3, talkRecovery: 1.1,
-  woodFloor: 35, stoneFloor: 25, knowledgeFloor: 35,
+  woodFloor: 35, stoneFloor: 25,
   healXpPerHealth: 20, healCureXp: 4, memorialComfortCooldown: 60,
   fastWalker: 1.15, curiousResearch: 1.08,
 };
@@ -45,7 +45,7 @@ export function skillProgress(villager, skill, config = SKILL_CONFIG) {
 export function skillBenefits(skill, rank) {
   if (skill === 'gathering') return `Carries ${rank.capacity} per trip · ${Math.round(rank.workTime * 100)}% cycle time`;
   if (skill === 'building') return `${Math.round(rank.workTime * 100)}% construction cycle time`;
-  if (skill === 'research') return `${2 + rank.knowledge} Knowledge at camp · ${3 + rank.knowledge} at hut`;
+  if (skill === 'research') return `${3 + rank.knowledge} base Tech Points per cycle at the Research Hut`;
   const normal = treatmentEffects(rank.treatment);
   const hut = treatmentEffects(rank.treatment + survival.healingHutPower);
   return `+${normal.recovery.toFixed(1)} Health, −${normal.relief.toFixed(1)} illness · With hut +${hut.recovery.toFixed(1)} Health, −${hut.relief.toFixed(1)} illness`;
@@ -70,7 +70,7 @@ export const villagerQuirks = {
 };
 
 export const quirkBenefits = {
-  snakeShy: 'Briefly flees nearby snakes during free time, then returns to their routine.',
+  snakeShy: 'Spots snakes sooner and runs before most villagers react.',
   fastWalker: `Walks and hauls ${Math.round((villagerWorkTuning.fastWalker - 1) * 100)}% faster.`,
   curious: `Studies ${Math.round((villagerWorkTuning.curiousResearch - 1) * 100)}% faster and visits nearby landmarks.`,
 };

@@ -6,6 +6,7 @@ import { birdVisuals } from './birds.js';
 import { dolphinVisuals } from './dolphin.js';
 import { fishVisuals, waterAt } from './fish.js';
 import { contactVisual, groundPosition, villagerFrame } from './ground.js';
+import { encounterArt } from './island-events.js';
 import { turtleVisuals } from './turtle.js';
 import { jobVisual, recolorSvgToGold, villagerBlink, villagerExpression } from './villagers.js';
 import { wildlifeOpacity } from './wildlife-director.js';
@@ -83,6 +84,7 @@ export function createRenderer(canvas, world, camera, view) {
   overlay.height = pixelHeight;
   let overlayKey = null;
   let hits = [];
+  const encounterAppearance = new Map();
 
   function bakeBitmap(key, img) {
     if (!img.naturalWidth || !img.naturalHeight) return;
@@ -145,7 +147,9 @@ export function createRenderer(canvas, world, camera, view) {
       ? [cfg.seed, cfg.lifeStage, cfg.heldObject, cfg.expression, cfg.blinking, cfg.bodyStyle, cfg.skinTone,
         cfg.hairStyle, cfg.hairColor, cfg.clothingStyle, cfg.primaryColor, cfg.secondaryColor, cfg.accessories?.join(',')].join('|')
       : '';
-    return `${asset.id}|${cfgKey}|${options.direction ?? ''}|${options.animation ?? ''}|${options.frame ?? ''}|${options.shadow ?? ''}|${options.rank ?? ''}|${options.golden ? 'gold' : ''}`;
+    const infant = options.infant;
+    const infantKey = infant ? [infant.skinTone, infant.hairStyle, infant.hairColor, infant.primaryColor, infant.secondaryColor].join(',') : '';
+    return `${asset.id}|${cfgKey}|${options.direction ?? ''}|${options.animation ?? ''}|${options.frame ?? ''}|${options.shadow ?? ''}|${options.rank ?? ''}|${options.golden ? 'gold' : ''}|${infantKey}`;
   }
 
   function paintSprite(sprite, bounds) {
@@ -323,9 +327,10 @@ export function createRenderer(canvas, world, camera, view) {
   }
 
   function villagers() {
-    const carried = new Map(state.villagers.filter(member => member.caregiverId && member.development === 'carried')
+    const caregivers = new Set(state.villagers.filter(member => member.lifeStage === 'adult' || member.lifeStage === 'elder').map(member => member.id));
+    const carried = new Map(state.villagers.filter(member => member.development === 'carried' && caregivers.has(member.caregiverId))
       .map(member => [member.caregiverId, member]));
-    return state.villagers.filter(member => member.development !== 'carried' || !member.caregiverId).map(entity => {
+    return state.villagers.filter(member => carried.get(member.caregiverId) !== member).map(entity => {
       const config = {
         ...entity.appearance, name: entity.name, lifeStage: entity.lifeStage,
         expression: villagerExpression(entity, state.time.seconds),
@@ -348,12 +353,11 @@ export function createRenderer(canvas, world, camera, view) {
         : grab ? Math.max(0, Math.min(Math.floor((1 - entity.work.remaining / grabDuration) * definition.frameCount), definition.frameCount - 1))
           : villagerFrame(entity, definition.frameCount) ?? frameAt({ ...definition, fps }, state.time.seconds);
       const sprite = describeSprite(entity, assets.villager, {
-        config, animation, direction: reveal ? 'front' : entity.direction, frame,
+        config, infant: baby?.appearance, animation, direction: reveal ? 'front' : entity.direction, frame,
         shadow: false, rank: tier, golden: Boolean(entity.special?.golden),
       }, groundPosition(entity), 'villager');
       sprite.ground = contactVisual(entity, 'villager');
       sprite.reveal = reveal;
-      sprite.baby = baby;
       sprite.y += sprite.ground.offsetY;
       const landingAge = state.time.seconds - entity.landedAt;
       if (landingAge >= 0 && landingAge < 0.19) {
@@ -362,16 +366,6 @@ export function createRenderer(canvas, world, camera, view) {
       }
       return sprite;
     });
-  }
-
-  function paintHeldBaby(sprite, bounds) {
-    const baby = sprite.baby;
-    if (!baby || ['holdBaby', 'carryBaby'].includes(sprite.options.animation)) return;
-    const direction = sprite.options.direction;
-    const offset = direction === 'left' ? -5 : 5;
-    paintSprite(describeSprite(baby, assets.villager, {
-      config: { ...baby.appearance, lifeStage: 'baby' }, animation: 'idle', direction, frame: 0, shadow: false,
-    }, { x: sprite.position.x + offset, y: sprite.position.y - 11 }), bounds);
   }
 
   function drawCollectibleReveal(sprite) {
@@ -675,9 +669,7 @@ export function createRenderer(canvas, world, camera, view) {
       config: { ...sprite.options.config, expression: waking ? 'tired' : 'surprised', heldObject: 'none', blinking: waking },
       animation, frame, direction: 'front', rank: 0,
     }, { x: Math.round(position.x), y: Math.round(position.y) - 8 });
-    dragged.baby = sprite.baby;
     paintSprite(dragged);
-    paintHeldBaby(dragged);
   }
 
   function drawDebug(sprites) {
@@ -824,8 +816,44 @@ export function createRenderer(canvas, world, camera, view) {
       const pos = grave.position || tileToWorld(grave.tile, tileSize);
       return describeSprite(grave, asset, null, pos, 'grave');
     });
+    const encounter = state.islandEvents?.encounter;
+    const eventSprites = [];
+    const opened = state.islandEvents?.openedCrate;
+    const crateAsset = assets.eventAssets.mystery_crate;
+    if (opened && crateAsset) {
+      const age = state.time.seconds - opened.born;
+      if (age < 1.55) {
+        const animation = age < crateAsset.animations.opening.frameCount / crateAsset.animations.opening.fps ? 'opening' : 'opened';
+        const sprite = describeSprite(opened, crateAsset, {
+          animation, frame: frameAt(crateAsset.animations[animation], age),
+        }, opened.position);
+        sprite.opacity = Math.min(1, (1.55 - age) / 0.35);
+        eventSprites.push(sprite);
+      }
+    }
+    if (encounter) {
+      const { key, animation } = encounterArt(encounter);
+      const asset = assets.eventAssets[key];
+      const age = state.time.seconds - encounter.born;
+      const approach = encounter.key === 'raft' ? Math.max(0, 1 - age / 4) : 0;
+      const position = { x: encounter.position.x + encounter.ocean[0] * tileSize * approach,
+        y: encounter.position.y + encounter.ocean[1] * tileSize * approach };
+      const clip = approach ? 'approaching' : animation;
+      if (asset) eventSprites.push(describeSprite(encounter, asset, { animation: clip, frame: frameAt(asset.animations[clip], age) }, position, 'encounter'));
+      if (encounter.key === 'raft' && !approach) {
+        if (!encounterAppearance.has(encounter.seed)) {
+          encounterAppearance.clear();
+          encounterAppearance.set(encounter.seed, assets.generateVillager(encounter.seed, { stage: encounter.lifeStage }));
+        }
+        const config = encounterAppearance.get(encounter.seed);
+        const survivor = describeSprite(encounter, assets.villager, { config, animation: 'idle', direction: 'front', shadow: false },
+          { x: position.x + 4, y: position.y - 5 }, 'encounter');
+        survivor.depth = position.y + 1;
+        eventSprites.push(survivor);
+      }
+    }
     const staticAndWorldEntities = [...tallScenery,
-      ...crops(), ...buildings(), ...graves,
+      ...crops(), ...buildings(), ...graves, ...eventSprites,
       ...animals.filter(sprite => !sprite.entity.penId && !overCanopy(sprite) && !sprite.aquatic?.submerged)];
     const pennedAnimals = animals.filter(sprite => Boolean(sprite.entity.penId));
     const activeVillagers = villagersOnMap.filter(sprite => sprite.entity.id !== view.drag?.id);
@@ -859,7 +887,6 @@ export function createRenderer(canvas, world, camera, view) {
     for (const sprite of activeVillagers.sort((a, b) => a.depth - b.depth || a.x - b.x)) {
       if (sprite.ground) drawContactShadow(sprite, sprite.ground, '#302a23', atmosphere.shadow);
       paintSprite(sprite, bounds);
-      if (sprite.baby) paintHeldBaby(sprite, bounds);
     }
     for (const sprite of animals) if (overCanopy(sprite)) paintSprite(sprite, bounds);
     drawCloudLayer(context, clouds, bounds, 'shadow');
@@ -877,7 +904,21 @@ export function createRenderer(canvas, world, camera, view) {
     drawNightLights(context, world, atmosphere, bounds);
     drawRain(context, width, height, state.time.seconds, scale, atmosphere);
     const stormRain = season.eventId === 'lightning_storm' ? Math.max(0.85, atmosphere.rain) : atmosphere.rain;
-    if (view.settings?.lightning || season.eventId === 'lightning_storm') drawDistantLightning(context, width, height, stormRain, state.time.seconds);
+    if (view.settings?.lightning) {
+      const flash = state.islandEvents?.storm?.flash;
+      const age = flash ? state.time.seconds - flash.at : Infinity;
+      if (age < 0.64) {
+        const { lightning, lightning_impact: impact } = assets.eventAssets;
+        if (lightning && age < 0.42) {
+          const animation = 'forked';
+          paintSprite(describeSprite(flash, lightning, { animation, frame: frameAt(lightning.animations[animation], age) }, flash.position), bounds);
+        }
+        if (impact && age >= 0.12) {
+          const animation = 'strike';
+          paintSprite(describeSprite(flash, impact, { animation, frame: frameAt(impact.animations[animation], age - 0.12) }, flash.position), bounds);
+        }
+      } else drawDistantLightning(context, width, height, stormRain, state.time.seconds);
+    }
     if (view.mode && view.mode !== 'playing') return;
     drawPreview();
     const sprites = [...flatScenery, ...staticAndWorldEntities, ...pennedAnimals, ...collectibleSprites, ...activeVillagers];
@@ -1147,12 +1188,14 @@ export function createRenderer(canvas, world, camera, view) {
     if (exactButterfly) return exactButterfly;
     const exactCollectible = find('collectible');
     if (exactCollectible) return exactCollectible;
-    const object = find('wildlife') || find('building') || find('grave') || find('crop') || find('object');
+    const object = find('encounter') || find('wildlife') || find('building') || find('grave') || find('crop') || find('object');
     const nearbyButterfly = hits.findLast(({ butterfly, entity }) => butterfly && !entity.id.startsWith('preview_')
       && (Math.hypot(position.x - butterfly.x, position.y - butterfly.y) <= 10
         || Math.hypot(position.x - entity.position.x, position.y - entity.position.y) <= 8));
     if (!object && nearbyButterfly) return nearbyButterfly;
     if (object) return object;
+    const encounter = state.islandEvents?.encounter;
+    if (encounter?.tile.x === tile.x && encounter.tile.y === tile.y) return { hit: 'encounter', entity: encounter };
     const grave = state.graves?.find(entry => entry.tile.x === tile.x && entry.tile.y === tile.y);
     if (grave) return { hit: 'grave', entity: grave };
     const crop = state.crops?.find(crop => crop.tile.x === tile.x && crop.tile.y === tile.y);

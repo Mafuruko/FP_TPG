@@ -1,8 +1,15 @@
 import { describeInteraction } from './assets.js';
 import { buildAuronSequence } from './auron-dialogue.js';
 import { tileToWorld } from './geometry.js';
-import { landmarks, researchProjects } from './progression.js';
+import { construction, landmarks } from './progression.js';
+import { legacyTechnology, technologies, technologyCost, technologyLevel, technologyPurchases } from './technology.js';
 import { skillProgress, villagerSkills } from './villagers.js';
+
+const medicineCost = technologyCost('medicine', 2);
+const farmingCost = technologyCost('farming', 2);
+const fishingCost = technologyCost('farming', 3);
+const constructionCost = technologyCost('construction', 2);
+const spiritualityCost = technologyCost('spirituality', 2);
 
 export const STORY_CONFIG = {
   // Memorial tending comfort
@@ -80,7 +87,7 @@ export function ensureStoryState(state) {
 /**
  * Staged survival progression so new saves never crumble before learning Healing:
  * - Stage 0 (Tutorial Safe): No random/forced sickness, calm weather, safe hunger floor.
- * - Stage 1 (Guided Healing Lesson): Unlocked once Spring is cleared and player has >=10 Knowledge or Healing.
+ * - Stage 1 (Guided Healing Lesson): Unlocked once Spring is cleared and the player can afford Medicine II or has unlocked it.
  * - Stage 2 (Full Survival): Unlocked once Healing is learned AND first cure is done or Garden is restored.
  */
 export function getSurvivalStage(world) {
@@ -90,7 +97,7 @@ export function getSurvivalStage(world) {
     return 2;
   }
   if ((state.worldFlags?.light_campfire && state.worldFlags?.unblock_spring
-    && ((state.resources?.knowledge ?? 0) >= 10 || state.abilities?.heal))
+    && ((state.resources?.knowledge ?? 0) >= medicineCost || state.abilities?.heal))
     || state.abilities?.heal) {
     return 1;
   }
@@ -162,10 +169,43 @@ function hasCompletedBuilding(state, type) {
   return state.buildings.some(b => b.type === type && b.state === 'completed');
 }
 
+function researchHutTarget(world) {
+  const huts = world.state.buildings.filter(site => site.type === 'research_hut');
+  const site = huts.find(hut => hut.state === 'completed') || huts[0];
+  if (!site) return null;
+  return { position: tileToWorld(site.tile, world.map.meta.tileSize), zoom: 2.5, kind: 'building', id: site.id,
+    label: site.state === 'completed' ? 'Study at the Research Hut' : 'Build the Research Hut', dragFrom: 'adult' };
+}
+
+function researchObjective(world) {
+  const hut = researchHutTarget(world);
+  if (hut) return hut;
+  const material = Object.entries(construction.research_hut).find(([key, amount]) => world.state.resources[key] < amount)?.[0];
+  const source = material && findNearestResource(world, material);
+  if (source) return { position: source.position, zoom: 2.45, label: material === 'wood' ? 'Chop Wood for the Hut' : 'Mine Stone for the Hut',
+    kind: 'object', id: source.object.id, dragFrom: 'adult' };
+  return { position: landmarkAnchor(world, 'light_campfire'), zoom: 2.35, label: 'Place a Research Hut from Buildings' };
+}
+
 export const STORY_CHAPTERS = [
   {
+    id: 'ch_research_hut', number: 1, title: 'Build a Research Hut', shortTitle: 'The First Workshop',
+    icon: 'research', guideId: 'research', landmarkId: null,
+    summary: 'Build the Research Hut first to begin earning Tech Points.',
+    howTo: 'Gather 10 Wood and 5 Stone, place the Research Hut from Buildings, then assign an adult to build it.',
+    isComplete: ({ state }) => hasCompletedBuilding(state, 'research_hut'),
+    steps: ({ state }) => {
+      const site = state.buildings.find(building => building.type === 'research_hut');
+      return [...Object.entries(construction.research_hut).map(([key, amount]) => ({
+        label: key === 'wood' ? 'Wood' : 'Stone', done: Boolean(site) || state.resources[key] >= amount,
+        progress: site ? 'Committed' : `${Math.min(amount, state.resources[key])}/${amount}`,
+      })), { label: 'Research Hut', done: hasCompletedBuilding(state, 'research_hut'), progress: site ? `${site.progress * 25}%` : 'Place' }];
+    },
+    resolveTarget: researchObjective,
+  },
+  {
     id: 'ch1_campfire',
-    number: 1,
+    number: 2,
     title: 'Light the Campfire',
     shortTitle: 'Spark of Survival',
     icon: 'work',
@@ -188,7 +228,7 @@ export const STORY_CHAPTERS = [
   },
   {
     id: 'ch2_spring',
-    number: 2,
+    number: 3,
     title: 'Restore the Spring',
     shortTitle: 'Restore the Freshwater Spring',
     icon: 'build',
@@ -211,50 +251,50 @@ export const STORY_CHAPTERS = [
   },
   {
     id: 'ch3_healing',
-    number: 3,
+    number: 4,
     title: 'Research Healing',
     shortTitle: 'Learn the Art of Healing',
     icon: 'health',
     guideId: 'healing',
     landmarkId: null,
-    summary: 'Study 10 Knowledge at the campfire and unlock Healing in Research.',
-    howTo: 'Drop an adult on the campfire for 10 Knowledge, then unlock Healing.',
+    summary: `Earn ${medicineCost} Tech Points at the Research Hut and unlock Medicine II.`,
+    howTo: `Assign an adult to the Research Hut, then spend ${medicineCost} Tech Points on Medicine II.`,
     isComplete: ({ state }) => Boolean(state.abilities.heal),
     steps: ({ state }) => [
-      { label: 'Knowledge', done: state.resources.knowledge >= 10 || Boolean(state.abilities.heal), progress: `${Math.min(10, state.resources.knowledge)}/10` },
+      { label: 'Tech Points', done: state.resources.knowledge >= medicineCost || Boolean(state.abilities.heal), progress: `${Math.min(medicineCost, state.resources.knowledge)}/${medicineCost}` },
       { label: 'Healing', done: Boolean(state.abilities.heal), progress: state.abilities.heal ? 'Done' : 'Research' },
     ],
     resolveTarget: world => {
       const sick = world.state.villagers.find(v => v.illness || v.needs.health < 65);
-      if (sick) return { position: { ...sick.position }, zoom: 2.8, label: `Heal ${sick.name}`, kind: 'villager', id: sick.id, dragFrom: 'healthy_adult' };
-      return { position: landmarkAnchor(world, 'light_campfire'), zoom: 2.55, label: 'Study Here (10 Knowledge)', kind: 'landmark', id: 'light_campfire', dragFrom: 'adult' };
+      if (sick && world.state.abilities.heal) return { position: { ...sick.position }, zoom: 2.8, label: `Heal ${sick.name}`, kind: 'villager', id: sick.id, dragFrom: 'healthy_adult' };
+      return researchObjective(world);
     },
   },
   {
     id: 'ch4_farming',
-    number: 4,
+    number: 5,
     title: 'Learn Farming',
     shortTitle: 'Sprouts by the Spring',
     icon: 'hunger',
     guideId: 'farming',
     landmarkId: null,
-    summary: 'Unlock Farming (12 Knowledge) to cultivate fertile spring crops.',
-    howTo: 'Earn 12 Knowledge, unlock Farming in Research, and tend spring crops.',
+    summary: `Unlock Farming II (${farmingCost} Tech Points) to cultivate fertile spring crops.`,
+    howTo: `Earn ${farmingCost} Tech Points, unlock Farming II in Research, and tend spring crops.`,
     isComplete: ({ state }) => Boolean(state.abilities.farm),
     steps: ({ state }) => [
-      { label: 'Knowledge', done: state.resources.knowledge >= 12 || Boolean(state.abilities.farm), progress: `${Math.min(12, state.resources.knowledge)}/12` },
+      { label: 'Tech Points', done: state.resources.knowledge >= farmingCost || Boolean(state.abilities.farm), progress: `${Math.min(farmingCost, state.resources.knowledge)}/${farmingCost}` },
       { label: 'Farming', done: Boolean(state.abilities.farm), progress: state.abilities.farm ? 'Done' : 'Research' },
     ],
     resolveTarget: world => {
-      if (world.state.resources.knowledge >= 12) {
+      if (world.state.resources.knowledge >= farmingCost) {
         return { position: findFarmAnchor(world), zoom: 2.45, label: 'Spring Crops', kind: 'zone', id: 'farm_zone_001', dragFrom: 'adult' };
       }
-      return { position: landmarkAnchor(world, 'light_campfire'), zoom: 2.5, label: 'Study Here (12 Knowledge)', kind: 'landmark', id: 'light_campfire', dragFrom: 'adult' };
+      return researchObjective(world);
     },
   },
   {
     id: 'ch5_garden',
-    number: 5,
+    number: 6,
     title: 'Restore Garden',
     shortTitle: 'Revive the Overgrown Garden',
     icon: 'discovery',
@@ -279,7 +319,7 @@ export const STORY_CHAPTERS = [
   },
   {
     id: 'ch6_family',
-    number: 6,
+    number: 7,
     title: 'Build Family House',
     shortTitle: 'Home & Next Generation',
     icon: 'house',
@@ -300,17 +340,17 @@ export const STORY_CHAPTERS = [
   },
   {
     id: 'ch7_fishing',
-    number: 7,
-    title: 'Learn Fishing',
+    number: 8,
+    title: 'Unlock Farming III',
     shortTitle: 'Bounty of the Waters',
     icon: 'discovery',
     guideId: 'fishing',
     landmarkId: null,
-    summary: 'Unlock Fishing (18 Knowledge) and look for ripples near shore.',
-    howTo: 'Learn Fishing in Research, then drop a villager on the rippling water.',
+    summary: `Unlock Farming III (${fishingCost} Tech Points) and look for ripples near shore.`,
+    howTo: 'Unlock Farming III in Research, then drop a villager on the rippling water.',
     isComplete: ({ state }) => Boolean(state.abilities.fish),
     steps: ({ state }) => [
-      { label: 'Knowledge', done: state.resources.knowledge >= 18 || Boolean(state.abilities.fish), progress: `${Math.min(18, state.resources.knowledge)}/18` },
+      { label: 'Tech Points', done: state.resources.knowledge >= fishingCost || Boolean(state.abilities.fish), progress: `${Math.min(fishingCost, state.resources.knowledge)}/${fishingCost}` },
       { label: 'Fishing', done: Boolean(state.abilities.fish), progress: state.abilities.fish ? 'Done' : 'Research' },
     ],
     resolveTarget: world => ({
@@ -324,7 +364,7 @@ export const STORY_CHAPTERS = [
   },
   {
     id: 'ch8_cave',
-    number: 8,
+    number: 9,
     title: 'Explore the Cave',
     shortTitle: 'Into the Dark Cave',
     icon: 'curious',
@@ -348,17 +388,17 @@ export const STORY_CHAPTERS = [
   },
   {
     id: 'ch9_bridge',
-    number: 9,
+    number: 10,
     title: 'Repair the Bridge',
     shortTitle: 'Span the Gorge',
     icon: 'build',
     guideId: 'landmarks',
     landmarkId: 'repair_bridge',
-    summary: 'Learn Advanced Construction and rebuild the broken eastern bridge.',
-    howTo: 'Unlock Adv. Construction (24 K), hold 14W & 8S, drop a builder on the bridge.',
+    summary: 'Unlock Construction II and rebuild the broken eastern bridge.',
+    howTo: `Unlock Construction II (${constructionCost} TP), hold 14W & 8S, drop a builder on the bridge.`,
     isComplete: ({ state }) => Boolean(state.worldFlags.repair_bridge),
     steps: ({ state }) => [
-      { label: 'Adv. Build', done: Boolean(state.abilities.advanced_construction), progress: state.abilities.advanced_construction ? 'Done' : '24 K' },
+      { label: 'Adv. Build', done: Boolean(state.abilities.advanced_construction), progress: state.abilities.advanced_construction ? 'Done' : `${constructionCost} TP` },
       { label: 'Materials', done: (state.resources.wood >= 14 && state.resources.stone >= 8) || Boolean(state.worldFlags.repair_bridge), progress: `${Math.min(14, state.resources.wood)}/14W · ${Math.min(8, state.resources.stone)}/8S` },
       { label: 'Bridge', done: Boolean(state.worldFlags.repair_bridge), progress: state.worldFlags.repair_bridge ? 'Done' : '0/1' },
     ],
@@ -373,17 +413,17 @@ export const STORY_CHAPTERS = [
   },
   {
     id: 'ch10_waterfall',
-    number: 10,
+    number: 11,
     title: 'Read Waterfall Marks',
     shortTitle: 'Whispers Behind the Falls',
     icon: 'knowledge',
     guideId: 'landmarks',
     landmarkId: 'open_waterfall_passage',
-    summary: 'Learn Ancient Knowledge (28 K) and study the northern waterfall.',
-    howTo: 'Unlock Ancient Knowledge, then drop an adult onto the waterfall.',
+    summary: `Unlock Spirituality II (${spiritualityCost} TP) and study the northern waterfall.`,
+    howTo: 'Unlock Spirituality II, then drop an adult onto the waterfall.',
     isComplete: ({ state }) => Boolean(state.worldFlags.open_waterfall_passage),
     steps: ({ state }) => [
-      { label: 'Ancient Know.', done: Boolean(state.abilities.ancient_knowledge), progress: state.abilities.ancient_knowledge ? 'Done' : '28 K' },
+      { label: 'Spirituality II', done: Boolean(state.abilities.ancient_knowledge), progress: state.abilities.ancient_knowledge ? 'Done' : `${spiritualityCost} TP` },
       { label: 'Waterfall', done: Boolean(state.worldFlags.open_waterfall_passage), progress: state.worldFlags.open_waterfall_passage ? 'Done' : '0/1' },
     ],
     resolveTarget: world => ({
@@ -397,16 +437,18 @@ export const STORY_CHAPTERS = [
   },
   {
     id: 'ch11_monument',
-    number: 11,
+    number: 12,
     title: 'Restore Monument',
     shortTitle: 'Crown of the Island',
     icon: 'trophy',
     guideId: 'landmarks',
     landmarkId: 'restore_monument',
-    summary: 'Bring 12 Stone and 8 Wood to restore the summit monument.',
-    howTo: 'Hold 12 Stone and 8 Wood, then drop an adult on the ancient monument.',
+    summary: 'Use Construction III and Spirituality III to restore the summit monument.',
+    howTo: 'Read the waterfall marks, restore the garden, and bring 12 Stone and 8 Wood.',
     isComplete: ({ state }) => Boolean(state.worldFlags.restore_monument),
     steps: ({ state }) => [
+      { label: 'Construction III', done: technologyLevel(state, 'construction') === 3, progress: technologyLevel(state, 'construction') === 3 ? 'Done' : 'Research' },
+      { label: 'Spirituality III', done: technologyLevel(state, 'spirituality') === 3, progress: technologyLevel(state, 'spirituality') === 3 ? 'Done' : 'Research' },
       { label: 'Stone', done: state.resources.stone >= 12 || Boolean(state.worldFlags.restore_monument), progress: `${Math.min(12, state.resources.stone)}/12` },
       { label: 'Wood', done: state.resources.wood >= 8 || Boolean(state.worldFlags.restore_monument), progress: `${Math.min(8, state.resources.wood)}/8` },
       { label: 'Monument', done: Boolean(state.worldFlags.restore_monument), progress: state.worldFlags.restore_monument ? 'Done' : '0/1' },
@@ -422,7 +464,7 @@ export const STORY_CHAPTERS = [
   },
   {
     id: 'ch12_endless',
-    number: 12,
+    number: 13,
     title: 'Sandbox Mastery',
     shortTitle: 'A Thriving Island Home',
     icon: 'trophy',
@@ -498,11 +540,11 @@ export const ACHIEVEMENT_DEFS = [
   {
     id: 'island_scholar',
     title: 'Island Scholar',
-    desc: 'Learn all 5 research skills',
+    desc: 'Complete all 12 technology upgrades',
     icon: 'knowledge',
     eval: ({ state }) => {
-      const total = Object.keys(researchProjects).length;
-      const count = Object.keys(researchProjects).filter(id => state.abilities[id]).length;
+      const total = 12;
+      const count = technologyPurchases(state);
       return { done: count >= total, current: count, goal: total };
     },
   },
@@ -685,15 +727,15 @@ export const FEATURE_GUIDES = [
   },
   {
     id: 'campfire',
-    title: 'Campfire & Knowledge',
+    title: 'Village Campfire',
     icon: 'knowledge',
-    summary: 'Light the stone ring first to start earning Knowledge for Research.',
+    summary: 'Light the stone ring to open the way to the spring and cave.',
     steps: [
       'Drag an adult onto trees for 4 Wood, then drop them on the stone ring.',
-      'Drop an adult back on the lit campfire to generate +2 Knowledge per cycle.',
-      'Build a Research Hut (14 Wood, 6 Stone) later for +3 Knowledge per cycle.',
+      'Villagers can rest by the fire and deliver supplies at camp.',
+      'Research takes place at a completed Research Hut.',
     ],
-    actionHint: 'Earn 10 Knowledge early so you are ready to unlock Healing.',
+    actionHint: 'Mine 5 Stone for the spring after lighting the fire.',
     resolveTarget: world => ({ position: landmarkAnchor(world, 'light_campfire'), zoom: 2.55, label: 'Campfire Ring' }),
   },
   {
@@ -716,9 +758,9 @@ export const FEATURE_GUIDES = [
     id: 'healing',
     title: 'Sickness, Storms & Healing',
     icon: 'health',
-    summary: 'Tutorial stays safe until you clear the spring and earn 10 Knowledge.',
+    summary: `Tutorial stays safe until you clear the spring and earn ${medicineCost} Tech Points.`,
     steps: [
-      'Unlock Healing in Research (10 Knowledge) as soon as you can.',
+      `Unlock Medicine II in Research (${medicineCost} Tech Points) as soon as you can.`,
       'When a red cross pulses over a sick villager, send a healthy adult to begin timed treatment.',
       'Build a Healing Hut (12 Wood, 6 Stone) so each treatment relieves more illness.',
     ],
@@ -739,21 +781,21 @@ export const FEATURE_GUIDES = [
       'Click a green footprint in the clearing to lay the foundation.',
       'Drop one or more adults onto the site to complete all 4 stages.',
     ],
-    actionHint: 'House (+3 pop), Family House (+2 pop & babies), Healing Hut (stronger treatments), Research Hut (+3 Knowledge).',
+    actionHint: 'House (+3 pop), Family House (+2 pop & babies), Healing Hut (stronger treatments), Research Hut (earns Tech Points).',
     resolveTarget: world => ({ position: tileToWorld(world.map.villagerSpawns[2], world.map.meta.tileSize), zoom: 2.25, label: 'Village Clearing' }),
   },
   {
     id: 'research',
-    title: 'Research & Abilities',
+    title: 'Village Technology',
     icon: 'research',
-    summary: 'Spend Knowledge to unlock all 5 village professions.',
+    summary: 'Spend Tech Points to develop six village technologies.',
     steps: [
-      'Open Research from the Menu Bar to unlock Healing, Farming, Fishing, and more.',
-      'Some projects unlock after restoring their matching landmark.',
-      'Once unlocked, every eligible villager can use the skill immediately.',
+      'Open Research to compare six branches and spend Tech Points.',
+      'Each branch starts at Level I. Upgrade to II before buying III.',
+      'Technology applies village-wide. Villagers still build personal skills through work.',
     ],
-    actionHint: 'Order: Healing (10) -> Farming (12) -> Fishing (18) -> Adv. Construction (24) -> Ancient Knowledge (28).',
-    resolveTarget: world => ({ position: landmarkAnchor(world, 'light_campfire'), zoom: 2.5, label: 'Campfire Study Site' }),
+    actionHint: 'Start with the most pressing village need. Medicine helps the sick, Farming opens food sources, and Science improves future research.',
+    resolveTarget: researchObjective,
   },
   {
     id: 'families',
@@ -779,7 +821,7 @@ export const FEATURE_GUIDES = [
     summary: 'Restoring the spring gives the village fresh water for its crop plots.',
     steps: [
       'Bring 5 Stone to the spring on the north bank of the pond to rebuild the outlet.',
-      'Unlock Farming (12 Knowledge) and drop adults onto green sprouts.',
+      `Unlock Farming II (${farmingCost} Tech Points) and restore the garden before assigning adults to crops.`,
       'Crops grow from stage 0 to 3 and harvest big Food hauls.',
     ],
     actionHint: 'Higher Gathering rank harvests more Food per trip.',
@@ -792,7 +834,7 @@ export const FEATURE_GUIDES = [
     summary: 'Restore the garden, unlock Fishing, and fish along the lake edge.',
     steps: [
       'Restore the Flower Garden to draw fish back to shore.',
-      'Learn Fishing (18 Knowledge) and look for fish rippling the water near shore.',
+      `Unlock Farming III (${fishingCost} Tech Points) and look for fish rippling the water near shore.`,
       'Drop a child, adult, or elder on the ripples to start fishing.',
     ],
     actionHint: 'Repair the eastern bridge for deeper coastal fishing spots.',
@@ -850,7 +892,7 @@ export const FEATURE_GUIDE_MAP = Object.fromEntries(FEATURE_GUIDES.map(g => [g.i
 const NEXT_LANDMARK_REVEALS = {
   light_campfire: {
     doneTitle: 'Campfire Lit!',
-    doneText: 'Drop an adult on the fire anytime to earn Knowledge.',
+    doneText: 'The campfire gives the village a place to rest and lets you restore the spring.',
     nextLandmarkId: 'unblock_spring',
     nextTitle: 'Next: Restore the Spring',
     nextText: 'Mine 5 Stone. Look for a rocky seep on the north bank of the pond.',
@@ -860,28 +902,28 @@ const NEXT_LANDMARK_REVEALS = {
     doneText: 'Clear water is feeding the pond again. The village can use it to tend the fields.',
     nextLandmarkId: 'restore_garden',
     nextTitle: 'Next: Revive the Overgrown Garden',
-    nextText: 'Earn 10+ Knowledge (Healing & Farming), then bring 6 Wood & 4 Food here.',
+    nextText: 'Unlock Farming II, then bring 6 Wood and 4 Food here.',
   },
   restore_garden: {
     doneTitle: 'Garden Restored!',
-    doneText: 'Fishing can now be unlocked in Research (18 Knowledge).',
+    doneText: `Farming III can now unlock fishing for ${fishingCost} Tech Points.`,
     nextLandmarkId: 'light_cave',
     nextTitle: 'Next: Explore the Dark Cave',
     nextText: 'Bring 5 Wood for torches and drop an adult at the cave mouth.',
   },
   light_cave: {
     doneTitle: 'Dark Cave Explored!',
-    doneText: 'Ancient Knowledge is now available in Research.',
+    doneText: 'Spirituality II is now available in Research.',
     nextLandmarkId: 'repair_bridge',
     nextTitle: 'Next: Repair the Eastern Bridge',
-    nextText: 'Learn Adv. Construction (24 K), then bring 14 Wood & 8 Stone here.',
+    nextText: `Learn Construction II (${constructionCost} TP), then bring 14 Wood & 8 Stone here.`,
   },
   repair_bridge: {
     doneTitle: 'Eastern Bridge Repaired!',
     doneText: 'Villagers can now cross to the eastern plateau.',
     nextLandmarkId: 'open_waterfall_passage',
     nextTitle: 'Next: Read the Waterfall Marks',
-    nextText: 'Learn Ancient Knowledge (28 K), then drop an adult at the falls.',
+    nextText: `Unlock Spirituality II (${spiritualityCost} TP), then drop an adult at the falls.`,
   },
   open_waterfall_passage: {
     doneTitle: 'Waterfall Marks Deciphered!',
@@ -908,7 +950,7 @@ const RESEARCH_GUIDE_BEATS = {
   },
   farm: {
     title: 'Farming Unlocked',
-    text: 'Drag an adult onto the spring crops to grow and harvest Food.',
+    text: 'Restore the garden once the spring is clear. Then an adult can work the six crop plots.',
     icon: 'hunger',
     dragFrom: 'adult',
   },
@@ -925,7 +967,7 @@ const RESEARCH_GUIDE_BEATS = {
     dragFrom: 'adult',
   },
   ancient_knowledge: {
-    title: 'Ancient Knowledge Unlocked',
+    title: 'Spirituality II Unlocked',
     text: 'Drop an adult onto the northern waterfall to read the marks.',
     icon: 'knowledge',
     dragFrom: 'adult',
@@ -939,6 +981,7 @@ export function buildEventSequence(eventId, payload, world) {
   if (eventId === 'intro_arrival' || eventId.startsWith('tutorial_')) {
     return buildAuronSequence(eventId, {
       camp: campPos, village: villagePos, wood: findNearestResource(world, 'wood')?.position,
+      stone: findNearestResource(world, 'stone')?.position, hut: researchHutTarget(world)?.position,
       food: (findNearestResource(world, 'food', 'berry_bush') ?? findNearestResource(world, 'food'))?.position,
     });
   }
@@ -951,9 +994,9 @@ export function buildEventSequence(eventId, payload, world) {
       const beats = [];
       if (!world.state.abilities.heal) {
         beats.push({
-          title: `${name} Is Sick — Learn Healing`,
+          title: `${name} Is Sick — Unlock Medicine II`,
           icon: 'health',
-          text: 'Open Research and unlock Healing (10 Knowledge).',
+          text: `Open Research and unlock Medicine II (${medicineCost} Tech Points).`,
           focus: pos,
           zoom: STORY_CONFIG.villagerSpotlightZoom,
           beaconLabel: `${name} — Sick!`,
@@ -1003,7 +1046,7 @@ export function buildEventSequence(eventId, payload, world) {
             dragFrom: 'any',
             action: world.state.abilities.heal
               ? { label: 'Build Healing Hut', type: 'open-menu', arg: 'buildings' }
-              : { label: 'Learn Healing', type: 'open-menu', arg: 'research' },
+              : { label: 'Unlock Medicine II', type: 'open-menu', arg: 'research' },
             waitFor: w => (w.state.graves?.find(g => g.id === grave?.id)?.tendedCount ?? 0) > 0,
           },
         ],
@@ -1186,5 +1229,6 @@ export function buildEventSequence(eventId, payload, world) {
 }
 
 export function getResearchMeta(id) {
-  return researchProjects[id] || null;
+  const legacy = legacyTechnology[id];
+  return legacy ? technologies[legacy.id].levels[legacy.level - 1] : null;
 }

@@ -1,3 +1,4 @@
+import { technologyCost } from '../src/technology.js';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
@@ -416,22 +417,22 @@ test('guided story chapters swap vivid shortTitles, omit speaker labels, and sup
   startGameplay(world);
 
   // Swapped vivid shortTitle vs concise title across all 12 chapters.
-  assert.equal(STORY_CHAPTERS[0].shortTitle, 'Spark of Survival');
-  assert.equal(STORY_CHAPTERS[0].title, 'Light the Campfire');
+  assert.equal(STORY_CHAPTERS[0].shortTitle, 'The First Workshop');
+  assert.equal(STORY_CHAPTERS[0].title, 'Build a Research Hut');
   const garden = STORY_CHAPTERS.find(c => c.id === 'ch5_garden');
   assert.equal(garden.shortTitle, 'Revive the Overgrown Garden');
   assert.equal(garden.title, 'Restore Garden');
 
-  // Initial chapter directs the player to gather wood and light the campfire.
+  // Initial chapter guides players toward materials for the Research Hut.
   const first = getActiveChapter(world);
-  assert.equal(first.chapter.id, 'ch1_campfire');
+  assert.equal(first.chapter.id, 'ch_research_hut');
   assert.ok(Number.isFinite(first.target.position.x) && Number.isFinite(first.target.position.y));
 
-  // Once campfire is lit, chapter advances to clearing the spring.
+  world.state.buildings.push({ type: 'research_hut', state: 'completed', tile: { x: 25, y: 40 } });
   world.state.worldFlags.light_campfire = true;
   const second = getActiveChapter(world);
   assert.equal(second.chapter.id, 'ch2_spring');
-  assert.equal(second.completedCount, 1);
+  assert.equal(second.completedCount, 2);
 
   // All 12 feature guides exist with 3 steps each.
   assert.ok(FEATURE_GUIDES.length >= 12);
@@ -605,10 +606,10 @@ test('staged tutorial protects new saves from harsh sickness, rain, and early st
   assert.equal(world.state.villagers.some(v => Boolean(v.illness)), false);
   assert.ok(world.state.villagers[0].needs.health >= survival.tutorialFloor);
 
-  // Stage 1: Once campfire + spring are complete and >=10 Knowledge earned, one gentle guided illness triggers.
+  // Stage 1: Once campfire + spring are complete and Medicine II is affordable, one gentle guided illness triggers.
   world.state.worldFlags.light_campfire = true;
   world.state.worldFlags.unblock_spring = true;
-  world.resources.add('knowledge', 10);
+  world.resources.add('knowledge', technologyCost('medicine', 2));
   assert.equal(getSurvivalStage(world), 1);
   updateWorld(world, 0.5);
   const sick = world.state.villagers.find(v => v.illness);

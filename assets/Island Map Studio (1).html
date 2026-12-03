@@ -106,7 +106,8 @@ TV.forEach((t,i)=>A('tree_'+(i+1),'Trees',tree(t[0],t[1],t[2],G[t[3]],t[4])));
 A('tree_harvestable','Trees',tree(32,40,TV[0][2],G[0],4,1));A('tree_stump','Trees',Sp(16,14,(P,B,R)=>{R(3,5,10,8,TR[0]);R(3,5,10,3,'#c8a070');R(5,6,6,1,'#a07a50');R(11,8,2,5,TR[1])}));
 A('tree_sapling','Trees',Sp(12,16,(P,B,R)=>{R(5,6,2,9,TR[0]);B(3,6,3,2,G[0]);B(9,5,3,2,G[1])}));A('tree_regrowing','Trees',tree(20,28,[[10,9,7,7]],G[0],2));
 const palm=(h,lean,co)=>Sp(32,h,(P,B,R,L)=>{let tx=15;const n=h-12;for(let i=0;i<n;i++){tx=15+Math.round(lean*(i/n)**2);R(tx,h-2-i,2,1,i%3?'#a58052':'#8a6840')}const ty=h-2-n;[[-12,4],[-9,-2],[-4,-5],[4,-5],[9,-2],[12,4]].forEach(([dx,dy],i)=>{L(tx+1,ty,tx+1+dx,ty+dy,i%2?'#5f9a58':'#73965B',2);L(tx+1+dx,ty+dy,tx+1+dx+(dx>0?2:-2),ty+dy+3,'#4a7d48',1)});if(co){R(tx-1,ty+2,2,2,'#6b4a30');R(tx+2,ty+2,2,2,'#6b4a30')}});
-A('palm_1','Trees',palm(40,3,1));A('palm_2','Trees',palm(44,-4,1));A('palm_3','Trees',palm(36,2,0));
+A('palm_1','Trees',palm(40,3,1));A('palm_2','Trees',palm(44,-4,1));A('palm_3','Trees',palm(36,2,1));
+A('palm_1_bare','Trees',palm(40,3,0));A('palm_2_bare','Trees',palm(44,-4,0));A('palm_3_bare','Trees',palm(36,2,0));
 const bush=(w,h,bl,cs,fn)=>Sp(w,h,(P,B,R,L)=>{bl.forEach(b=>B(b[0],b[1],b[2],b[3],cs));fn&&fn(P,R)});
 A('bush_1','Bushes',bush(16,16,[[8,9,6,5]],G[0]));A('bush_2','Bushes',bush(24,20,[[8,11,6,6],[16,11,7,6]],G[1]));A('bush_3','Bushes',bush(20,16,[[10,9,8,5]],G[2],P=>{[[5,8],[10,6],[14,9]].forEach(([x,y])=>P(x,y,'#f4a9b8'))}));
 const BP=[[5,8],[9,6],[13,9],[7,12],[12,12],[4,12],[15,6]],berry=(n,small,col='#c8503c')=>bush(20,18,small?[[10,12,5,4]]:[[10,10,8,6]],G[0],(P,R)=>{BP.slice(0,n).forEach(([x,y])=>{R(x,y-(small?2:0),2,2,col);P(x,y-(small?2:0),'#e8806a')})});
@@ -294,7 +295,7 @@ const FISH=(()=>{
   return out;
 })();
 const villageTiles=tilesWhere((x,y)=>EL(23,41,9.5,6.5,x,y)<1&&['grass','dirt'].includes(T[y][x])&&!COL[y][x]&&!PATH.has(x+','+y)&&RG[y][x]!=='campfire_core'&&RG[y][x]!=='farmland');
-const BZ=[{id:'village_zone_001',type:'building_zone',allowedBuildingTypes:['house','family_house','food_storage','research_hut','crafting_hut','healing_hut','school','collection_hut'],tiles:villageTiles},
+const BZ=[{id:'village_zone_001',type:'building_zone',allowedBuildingTypes:['house','family_house','food_storage','supply_storage','research_hut','crafting_hut','healing_hut','school','collection_hut'],tiles:villageTiles},
 {id:'campfire_zone_001',type:'building_zone',allowedBuildingTypes:['campfire'],tiles:tilesWhere((x,y)=>RG[y][x]==='campfire_core'&&!COL[y][x])},
 {id:'dock_zone_001',type:'building_zone',allowedBuildingTypes:['fishing_dock'],tiles:tilesWhere((x,y)=>RG[y][x]==='lake_shore'&&y>=33&&x>=32&&x<=40&&!COL[y][x]&&nearWater(x,y,'lake_001',1)).slice(0,8)},
 {id:'garden_zone_001',type:'building_zone',allowedBuildingTypes:['flower_garden_restoration'],tiles:fpt(OBJS.find(o=>o.type==='garden')).map(([x,y])=>[x,y])}];

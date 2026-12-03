@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Island Events Studio</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f3ecdc;--pn:#fffaf0;--ink:#3b2a22;--mut:#7d6a58;--ac:#5f8a4f;--ln:#d9ccb0;--c1:#e9dfc8;--c2:#f6efdf;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1f1b16;--pn:#2b251e;--ink:#f1e8d4;--mut:#b3a58f;--ac:#8fbf7a;--ln:#463d31;--c1:#3a3228;--c2:#332c23}}
+:root[data-theme="dark"]{--bg:#1f1b16;--pn:#2b251e;--ink:#f1e8d4;--mut:#b3a58f;--ac:#8fbf7a;--ln:#463d31;--c1:#3a3228;--c2:#332c23}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 system-ui,sans-serif}
+header{padding:12px 16px 0;max-width:1400px;margin:auto}h1{margin:0;font-size:20px}header p{margin:2px 0 0;color:var(--mut)}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:12px;padding:12px;max-width:1400px;margin:auto}
+.card{background:var(--pn);border:1px solid var(--ln);border-radius:10px;padding:10px;min-width:0}.wide{grid-column:1/-1}h2{margin:0 0 6px;font-size:14px}
+select,input,button{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--ln);border-radius:6px;padding:3px 8px;max-width:100%}button{cursor:pointer}button:hover{border-color:var(--ac)}button.on{background:var(--ac);color:#fff;border-color:var(--ac)}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 0}.chk{display:inline-flex;gap:3px;align-items:center;font-size:13px;margin-right:6px}.chk input{width:auto}
+.stage{overflow:auto;border-radius:8px;display:flex;justify-content:center;padding:8px;background:repeating-conic-gradient(var(--c1) 0 25%,var(--c2) 0 50%) 0 0/16px 16px}.stage.solid{background:#73965B}
+.stage svg,.cell svg{display:block}pre{background:var(--bg);border:1px solid var(--ln);border-radius:6px;padding:6px;font-size:11px;max-height:300px;overflow:auto;white-space:pre-wrap;word-break:break-all;margin:4px 0}
+table{border-collapse:collapse;width:100%;font-size:12px}td{border-bottom:1px solid var(--ln);padding:2px 4px;vertical-align:top}td:first-child{color:var(--mut);white-space:nowrap}
+.gal{display:flex;flex-direction:column;gap:8px}.grow{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;align-items:flex-end}.cell{flex:0 0 auto;text-align:center;font-size:10px;color:var(--mut);background:var(--bg);border:1px solid var(--ln);border-radius:8px;padding:3px;cursor:pointer}.cell.sel{border-color:var(--ac);background:var(--c1)}.cell>div{display:flex;justify-content:center;align-items:flex-end;background:repeating-conic-gradient(var(--c1) 0 25%,var(--c2) 0 50%) 0 0/8px 8px;border-radius:4px;padding:2px}
+.lg span{display:inline-block;margin-right:8px;font-size:12px}.lg i{display:inline-block;width:10px;height:10px;margin-right:3px;vertical-align:middle}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:6px 14px;border-radius:20px;opacity:0;transition:.3s;pointer-events:none}
+#strip .cell{cursor:pointer}</style></head><body>
+<header><h1>🏝️ Island Events Asset Studio</h1><p>Pixel-art event assets · 16px tiles · frame animations · collision, anchor &amp; interaction metadata</p></header>
+<main>
+<section class="card"><h2 id="title"></h2><div class="row" id="ssel"></div>
+<div class="row"><label class="chk">Zoom <select id="zoom"><option>2</option><option>4</option><option selected>6</option><option>8</option></select></label><label class="chk">Background <select id="bg"><option value="checker">Transparent</option><option value="grass">Grass</option><option value="sand">Sand</option><option value="water">Water</option><option value="night">Night</option></select></label><label class="chk"><input type="checkbox" id="fp" checked>Footprint &amp; anchor</label></div>
+<div class="stage" id="main"></div>
+<div id="anim"><div class="row"><button id="play">Pause</button><button id="step">Step</button><span id="fno"></span></div><div class="grow" id="strip"></div></div>
+<div class="row" id="vrow"><label>Preview with your villager sprite (PNG or SVG at 1×) <input type="file" id="vill" accept="image/png,image/svg+xml"></label></div>
+<div class="lg"><span><i style="background:#d33"></i>blocked</span><span><i style="background:#a5e"></i>interaction</span><span><i style="background:#3c3"></i>survivor slot</span><span>＋ anchor</span></div></section>
+<section class="card"><h2>Inspector</h2><table id="insp"></table><div class="row"><button id="cpj">Copy asset JSON</button></div><pre id="json"></pre></section>
+<section class="card"><h2>Storm scene (assets together)</h2><div id="scene"></div></section>
+<section class="card"><h2>Export</h2><label class="chk">PNG scale <select id="xs"><option>1</option><option>2</option><option selected>4</option></select></label>
+<div class="row"><button data-x="svg">Frame SVG</button><button data-x="png">Frame PNG</button></div><div class="row"><button data-x="ssvg">Animation sheet SVG</button><button data-x="spng">Animation sheet PNG</button></div><div class="row"><button data-x="asvg">Full atlas SVG</button><button data-x="apng">Full atlas PNG</button></div><div class="row"><button data-x="meta">Asset metadata JSON</button><button data-x="all">All metadata JSON</button></div>
+<p style="color:var(--mut);font-size:12px">Sheets run left to right with no padding. The atlas has one row per state; its rectangles are in "All metadata JSON" at 1× (multiply by the PNG scale). Backgrounds are transparent.</p></section>
+<section class="card wide"><h2>Gallery (click to inspect)</h2><div class="gal" id="gal"></div></section>
+</main><div id="toast"></div>
+<script>
+const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const TR=['#8a5a34','#6b4a30'],RK=['#b8b2a4','#9a9488','#78726a'],DK='#4a3220',ORD=['shadow','outline','base','floor','wall','roof','decoration','foreground','ghost'];
+function runs(m,w,h){const g={};for(let y=0;y<h;y++){let x=0;while(x<w){const c=m.get(y*w+x);if(!c){x++;continue}let n=1;while(x+n<w&&m.get(y*w+x+n)===c)n++;g[c]=(g[c]||'')+`M${x} ${y}h${n}v1h-${n}z`;x+=n}}return Object.entries(g).map(([c,d])=>`<path fill="${c}" d="${d}"/>`).join('')}
+function mkB(w,h){const L={},P=(n,x,y,c)=>{x=Math.floor(x);y=Math.floor(y);if(x<0||y<0||x>=w||y>=h)return;(L[n]=L[n]||new Map()).set(y*w+x,c)},R=(n,x,y,a,b,c)=>{for(let j=0;j<b;j++)for(let i=0;i<a;i++)P(n,Math.floor(x)+i,Math.floor(y)+j,c)},X=(n,x,y,a,b)=>{const m=L[n];if(m)for(let j=0;j<b;j++)for(let i=0;i<a;i++)m.delete((y+j)*w+x+i)},Ln=(n,x0,y0,x1,y1,c)=>{const k=Math.max(Math.abs(x1-x0),Math.abs(y1-y0),1);for(let i=0;i<=k;i++)P(n,Math.round(x0+(x1-x0)*i/k),Math.round(y0+(y1-y0)*i/k),c)};return{L,P,R,X,Ln,w,h}}
+function finish(b,ghost){const{w,h}=b,U=new Map();['base','floor','wall','roof','decoration','foreground'].forEach(n=>b.L[n]&&b.L[n].forEach((c,k)=>U.set(k,c)));const ol=new Map();U.forEach((c,k)=>{const x=k%w,y=(k/w)|0;[[1,0],[-1,0],[0,1],[0,-1]].forEach(([a,d])=>{const X=x+a,Y=y+d;if(X>=0&&Y>=0&&X<w&&Y<h&&!U.has(Y*w+X))ol.set(Y*w+X,ghost?'#e8f6fa':'#3b2a22')})});b.L.outline=ol;
+return`<g class="building"${ghost?' opacity=".55"':''}>`+ORD.map(n=>b.L[n]?`<g class="layer-${n}"${n==='shadow'?' fill-opacity=".22"':''}>${runs(b.L[n],w,h)}</g>`:'').join('')+'</g>'}
+
+const LF=['#9bc47a','#80a064','#6f9a4f','#4a7d48'],SAND=['#ecd8a8','#d6c090','#aa9060'],GOLD=['#fff4b0','#f2d95a','#e8c25a','#a88438'],TEAL=['#b8f4ea','#6fe0d0','#3f8f8a'],RED=['#e8705a','#d04a4a','#96302a'],WD=['#d8b47a','#c8985a','#a87848','#8a5a34','#6b4a30','#4a3220'],ROPE=['#e8d0a0','#c8a878'],WT=['#e8f6fa','#a8d8e0','#6aaecb'],CL=['#a8a8b8','#7c7c92','#5c5c74','#424258'],INK='#3b2a22';
+const rnd=n=>{const v=Math.sin(n*127.1+311.7)*43758.5453;return v-Math.floor(v)};
+/* ---------- shared drawing parts ---------- */
+function kit(b){const{P,R,Ln}=b,K={
+art(l,x,y,rows,pal){rows.forEach((r,j)=>[...r].forEach((c,i)=>pal[c]&&P(l,x+i,y+j,pal[c])))},
+oval(l,cx,cy,rx,ry,c){for(let y=-ry;y<=ry;y++){const w=Math.round(rx*Math.sqrt(Math.max(0,1-(y*y)/((ry+.4)*(ry+.4)))));R(l,cx-w,cy+y,w*2+1,1,c)}},
+shadow(cx,cy,rx,ry){K.oval('shadow',cx,cy,rx,ry,'#000')},
+plank(l,x,y,w,h=4){R(l,x,y,w,h,WD[2]);R(l,x,y,w,1,WD[1]);R(l,x,y+h-1,w,1,WD[4]);P(l,x+1,y+1,WD[5]);P(l,x+w-2,y+1,WD[5])},
+spark(l,x,y,s,c=GOLD){if(s<=0)return;P(l,x,y,'#fff');for(let i=1;i<s;i++){const q=i<2?c[0]:c[1];P(l,x+i,y,q);P(l,x-i,y,q);P(l,x,y+i,q);P(l,x,y-i,q)}},
+stone(l,x,y,w,h){R(l,x+1,y,w-2,h,RK[1]);R(l,x,y+1,w,h-2,RK[1]);R(l,x+1,y,w-2,1,RK[0]);R(l,x+1,y+h-1,w-2,1,RK[2])},
+water(f,x,y,w){for(let i=0;i<w;i+=7){const o=(i+f*2)%7;R('foreground',x+i+(o>3?1:0),y+(o%2),3,1,o>3?WT[1]:WT[0])}}};return K}
+/* ---------- 1. mystery crate (32x32) ---------- */
+function crate(b,v,f){const{P,R,Ln,X}=b,K=kit(b);K.shadow(16,28,13,2);
+const sus=v==='suspicious',open=v==='opened';
+const box=(dx,dy)=>{const x=6+dx,y=9+dy;
+R('roof',x,y,20,6,WD[1]);R('roof',x,y,20,1,WD[0]);R('roof',x+6,y+1,1,5,WD[3]);R('roof',x+13,y+1,1,5,WD[3]);
+R('wall',x,y+6,20,13,WD[2]);for(let i=5;i<20;i+=5)R('wall',x+i,y+6,1,13,WD[3]);R('wall',x,y+6,20,1,WD[5]);
+R('wall',x,y+8,20,2,WD[4]);R('wall',x,y+15,20,2,WD[4]);R('wall',x,y+6,2,13,WD[3]);R('wall',x+18,y+6,2,13,WD[4]);
+[1,18].forEach(i=>[8,15].forEach(j=>P('decoration',x+i,y+j,RK[0])));
+K.art('decoration',x+7,y+10,[' yyyy ','yy  yy','    yy','   yy ','  yy  ','      ','  yy  '],{y:sus?TEAL[1]:'#ecd8a8'})};
+const lid=(x,y,w=20)=>{R('roof',x,y,w,5,WD[1]);R('roof',x,y,w,1,WD[0]);R('roof',x,y+4,w,1,WD[4]);for(let i=5;i<w;i+=7)R('roof',x+i,y+1,1,3,WD[3])};
+const hollow=()=>{R('roof',6,9,20,6,WD[4]);R('roof',8,10,16,5,'#2a1c14')};
+if(v==='closed'){box(0,0);R('decoration',6,13,20,1,ROPE[1])}
+if(v==='damaged'){box(0,0);Ln('decoration',9,10,13,14,WD[5]);Ln('decoration',13,14,11,19,WD[5]);R('decoration',21,22,4,5,'#2a1c14');P('decoration',21,22,WD[2]);P('decoration',24,26,WD[1]);X('roof',24,9,2,2);K.plank('foreground',1,26,9,3);R('decoration',7,26,5,2,LF[2]);P('decoration',8,25,LF[1])}
+if(sus){const dx=[0,-1,0,1,0,0][f],dy=[0,0,-1,0,0,0][f];box(dx,dy);const g=f%3===2?TEAL[0]:TEAL[1];R('decoration',6+dx,14+dy,20,1,g);[[3,12],[28,8],[27,22],[4,23],[16,4],[22,5]].forEach(([x,y],i)=>(i+f)%3===0&&K.spark('foreground',x,y,2,TEAL))}
+if(open){box(0,0);hollow();R('base',8,1,16,7,WD[3]);R('base',8,1,16,1,WD[1]);R('base',12,2,1,6,WD[4]);R('base',19,2,1,6,WD[4]);R('decoration',10,11,12,3,GOLD[2]);R('decoration',12,10,5,1,GOLD[1]);P('decoration',13,11,'#fff');R('decoration',19,10,3,3,TEAL[1]);K.spark('foreground',5,7,2);K.spark('foreground',27,12,f%2?3:2)}
+if(v==='broken'){R('wall',7,22,18,5,WD[3]);R('wall',9,20,3,3,WD[2]);R('wall',20,18,4,5,WD[2]);P('wall',20,18,WD[0]);R('wall',8,23,16,2,'#2a1c14');K.plank('decoration',2,25,12);K.plank('decoration',18,24,12);Ln('decoration',4,15,11,22,WD[1]);Ln('decoration',5,15,12,22,WD[3]);Ln('decoration',25,13,18,21,WD[2]);Ln('decoration',26,13,19,21,WD[4]);K.plank('foreground',11,26,10);R('decoration',13,22,3,2,GOLD[2]);P('foreground',23,29,RK[0]);P('foreground',6,29,RK[0])}
+if(v==='opening'){if(f<3){const dx=[-1,1,0][f];box(dx,0);if(f===2){R('decoration',6,13,20,2,GOLD[0]);R('decoration',6,8,20,1,'#fff')}}else{box(0,0);hollow();const t=f-3,h=[3,7,10,10][t];if(t<3){lid(6,9-h,20);R('wall',8,14-Math.min(h,4),16,Math.min(h,4),GOLD[t<2?0:1])}else{R('base',8,1,16,7,WD[3]);R('base',8,1,16,1,WD[1]);R('base',12,2,1,6,WD[4]);R('base',19,2,1,6,WD[4])}R('decoration',10,11,12,3,GOLD[2]);[[4,8],[27,6],[16,3+t],[29,17],[3,18]].slice(0,t+2).forEach(([x,y],i)=>K.spark('foreground',x,y,2+(i+t)%2))}}}
+/* ---------- 2. survivor raft (64x56) ---------- */
+function raft(b,v,f){const{P,R,Ln,X}=b,K=kit(b),dmg=v==='damaged',beach=v==='beached',app=v==='approaching';
+const bob=beach?0:[0,0,1,1][f%4];
+if(beach){K.oval('floor',32,50,29,4,SAND[0]);R('floor',14,53,36,1,SAND[1]);[[7,50],[22,52],[49,50],[56,49]].forEach(([x,y])=>P('floor',x,y,SAND[2]))}
+const y0=33+bob;
+for(let i=0;i<5;i++){if(dmg&&i===3&&f%2>=0){K.plank('base',36,y0+i*3+1,18,3);continue}const x=8+(i%2),y=y0+i*3,w=48-(i%2)*2;R('base',x,y,w,3,WD[i%2?3:2]);R('base',x,y,w,1,WD[i%2?2:1]);R('base',x,y,3,3,WD[0]);P('base',x+1,y+1,WD[3]);R('base',x+w-2,y,2,3,WD[4])}
+[16,45].forEach(x=>{R('floor',x,y0,2,15,ROPE[1]);for(let j=1;j<15;j+=3)R('floor',x,y0+j,2,1,ROPE[0])});
+const mx=31,top=6+bob;
+if(!dmg){R('wall',mx,top,3,y0+7-top,WD[3]);R('wall',mx,top,1,y0+7-top,WD[1]);R('wall',17,top+4,31,2,WD[4]);
+const puff=[0,1,2,1][f%4]*(beach?0:1);for(let j=0;j<20;j++){const bulge=Math.round(Math.sin(j/19*Math.PI)*(2+puff));const w=26+bulge;for(let i=0;i<w;i++){const x=19+i+(beach?0:Math.round(bulge/2));P('roof',x,top+6+j,i<3?'#f4f0e0':i>w-5?SAND[2]:j%7===6?SAND[1]:SAND[0])}}
+R('decoration',23,top+10,7,6,SAND[2]);R('decoration',24,top+11,5,4,'#c8903c');Ln('decoration',20,top+25,17,y0+2,ROPE[1]);Ln('decoration',46,top+25,50,y0+2,ROPE[1]);Ln('decoration',mx+1,top,10,y0+1,ROPE[1]);R('decoration',mx,top-3,1,3,WD[5]);K.art('decoration',mx+1,top-3,f%2?['rrrr','rrr ']:['rrr ','rrrr'],{r:RED[1]})}
+else{R('wall',mx,22+bob,3,y0+7-22-bob,WD[3]);P('wall',mx,21+bob,WD[1]);P('wall',mx+2,20+bob,WD[1]);Ln('decoration',33,23+bob,55,34+bob,WD[3]);Ln('decoration',33,24+bob,55,35+bob,WD[4]);for(let j=0;j<9;j++)R('roof',38+j,27+bob+j,14-j,1,j%3?SAND[1]:SAND[2]);X('roof',44,30+bob,3,3);Ln('decoration',mx,24+bob,12,y0+3,ROPE[1])}
+R('foreground',10,y0+5,8,7,WD[2]);R('foreground',10,y0+5,8,2,WD[1]);R('foreground',10,y0+9,8,1,WD[4]);K.oval('foreground',50,y0+9,3,3,'#c8703c');R('foreground',48,y0+5,5,2,ROPE[0]);
+if(!beach){const wy=y0+15;R('floor',10,wy,44,2,WT[2]);K.water(f,6,wy+1,52);K.water(f+2,12,wy+3,40);P('foreground',5,y0+9+(f%2),WT[0]);P('foreground',58,y0+6+(f%2),WT[0]);if(app){for(let i=0;i<3;i++){const o=(f+i)%4;R('foreground',3+o,y0+3+i*5,4-o,1,WT[1]);R('foreground',57,y0+1+i*5+o%2,3+o,1,WT[1])}}}
+if(app){[0,1,2].forEach(i=>{R('foreground',9+i*17+(f%4),52+(i+f)%2,6,1,WT[0])})}}
+/* ---------- 3. thunderstorm ---------- */
+function cloud(b,v,f){const K=kit(b),d=Math.round(Math.sin(f/4*Math.PI*2)),flash=f===3&&v==='storm';const C=flash?['#e8e8f8','#c0c0d8','#9a9ab4']:v==='storm'?[CL[1],CL[2],CL[3]]:[CL[0],CL[1],CL[2]];
+[[18,18,11,7],[33,13,13,9],[49,18,11,7],[26,21,12,6],[42,21,13,6]].forEach(([x,y,rx,ry],i)=>K.oval('base',x+d,y,rx,ry,C[2]));
+[[18,16,10,6],[33,11,12,8],[49,16,10,6],[34,18,16,6]].forEach(([x,y,rx,ry])=>K.oval('wall',x+d,y,rx,ry,C[1]));
+[[15,13,5,2],[30,7,7,3],[48,13,5,2]].forEach(([x,y,rx,ry])=>K.oval('roof',x+d,y,rx,ry,C[0]));}
+function bolt(b,v,f){const{P,R,Ln}=b;const seg=v==='forked'?[[18,0,12,18],[12,18,19,19],[19,19,10,40],[10,40,16,42],[16,42,11,62],[19,19,27,34],[27,34,25,46]]:[[20,0,13,22],[13,22,20,23],[20,23,12,44],[12,44,18,45],[18,45,15,62]];
+if(f===5)return;const n=f===0?2:f===1?4:seg.length,fade=f===4;seg.slice(0,n).forEach(([a,c,d,e])=>{if(!fade){Ln('base',a-1,c,d-1,e,GOLD[1]);Ln('base',a+1,c,d+1,e,GOLD[2])}Ln('roof',a,c,d,e,fade?GOLD[1]:'#fff')})}
+function wind(b,v,f){const{P,R}=b,strong=v==='gale',n=strong?9:5;for(let i=0;i<n;i++){const y=4+Math.floor(rnd(i)*40),len=(strong?14:9)+Math.floor(rnd(i+9)*8),x=(Math.floor(rnd(i+3)*64)+f*8)%64;for(let k=0;k<len;k++){const px=(x+k)%64;P('base',px,y+(k>len-4?-1:0),k<len/3?'#a8d8e0':'#e8f6fa')}}
+for(let i=0;i<(strong?6:3);i++){const x=(Math.floor(rnd(i+20)*64)+f*8)%64,y=6+Math.floor(rnd(i+30)*36)+[0,1,2,1,0,-1,-2,-1][(f+i)%8];R('decoration',x,y,2,1,LF[i%3]);P('decoration',x+1,y+1,LF[3])}}
+function rain(b,v,f){
+  const heavy=v==='heavy', count=heavy?29:14, wrap=n=>(n%64+64)%64;
+  for(let i=0;i<count;i++){
+    const near=rnd(i+153)>.63, speed=near?16:8, length=near?(heavy?10:6):(heavy?5:3);
+    const x=wrap(Math.floor(rnd(i)*64)-f*(near?8:0)),y=wrap(Math.floor(rnd(i+77)*64)+f*speed);
+    for(let k=0;k<length;k++){
+      const color=near?(k>=length-2?'#c0d6e3':'#7697b0'):'#637f99';
+      b.P('base',wrap(x-Math.round(k*(heavy ? .31 : .18))),wrap(y+k),color);
+    }
+  }
+}
+function splash(b,v,f){const{P,R}=b;[[8,10],[22,6],[17,12],[28,12]].forEach(([x,y],i)=>{const t=(f+i)%4;if(t===0)R('base',x,y-2,1,2,WT[1]);if(t===1){P('base',x-1,y,WT[0]);P('base',x+1,y,WT[0]);P('base',x,y-1,WT[0])}if(t===2){R('base',x-3,y,2,1,WT[1]);R('base',x+2,y,2,1,WT[1]);P('base',x-2,y-2,WT[0]);P('base',x+2,y-2,WT[0])}})}
+/* ---------- 4. beach debris ---------- */
+function debris(b,v){const{P,R,Ln}=b,K=kit(b),W=b.w,H=b.h;K.shadow(W>>1,H-4,(W>>1)-3,2);
+const log=(x,y,len,l='wall')=>{R(l,x,y,len,5,'#b4a48c');R(l,x,y,len,1,'#d8cab0');R(l,x,y+4,len,1,'#82705a');R(l,x,y,3,5,'#e0d4bc');P(l,x+1,y+2,'#82705a');for(let i=6;i<len-2;i+=7)R(l,x+i,y+2,3,1,'#82705a')};
+if(v==='driftwood'){log(3,13,24);Ln('decoration',16,13,21,6,'#b4a48c');Ln('decoration',17,13,22,6,'#82705a');Ln('decoration',19,10,24,9,'#b4a48c');R('foreground',5,18,3,2,'#f4a9b8')}
+if(v==='driftwood_pile'){log(6,10,22,'base');log(2,15,20);log(14,17,16,'roof');Ln('decoration',9,10,4,5,'#b4a48c');Ln('decoration',24,10,28,6,'#82705a')}
+if(v==='broken_planks'){Ln('base',5,7,22,19,WD[3]);K.plank('wall',3,15,17);K.plank('decoration',13,10,16);K.plank('foreground',8,19,15);[[20,15],[3,15],[28,10]].forEach(([x,y])=>P('foreground',x,y+1,'#000'));P('foreground',27,21,RK[0])}
+if(v==='barrel'){R('wall',9,8,14,14,WD[2]);R('wall',8,11,16,8,WD[2]);R('roof',10,5,12,3,WD[1]);R('roof',9,6,14,2,WD[1]);R('roof',12,6,8,1,WD[3]);[10,19].forEach(y=>{R('decoration',8,y,16,2,RK[2]);R('decoration',8,y,16,1,RK[1])});[12,17].forEach(x=>R('decoration',x,12,1,7,WD[3]));R('decoration',9,12,1,6,WD[0]);K.plank('foreground',19,22,10,3)}
+if(v==='wreck_hull'){for(let j=0;j<18;j++){const x=4+Math.round(j*j/40),w=40-Math.round(j*j/18);R('wall',x,12+j,w,1,j%4===3?WD[5]:j<2?WD[1]:WD[3])}[8,18,28,37].forEach((x,i)=>{const t=[3,6,2,7][i];R('base',x,t,3,12-t+2,WD[4]);R('base',x,t,1,12-t+2,WD[2])});R('decoration',14,18,10,7,'#2a1c14');R('decoration',15,17,3,2,'#2a1c14');Ln('decoration',30,14,40,22,ROPE[1]);K.plank('foreground',2,29,14);R('foreground',34,26,10,6,SAND[0]);R('foreground',37,24,6,3,SAND[0]);R('decoration',26,13,6,2,LF[2])}
+if(v==='salvage'){K.plank('base',3,9,20);R('wall',5,12,11,10,WD[2]);R('wall',5,12,11,2,WD[1]);Ln('wall',5,14,15,21,WD[4]);K.oval('decoration',22,19,6,4,ROPE[1]);K.oval('decoration',22,18,4,2,ROPE[0]);K.oval('decoration',22,18,1,1,WD[4]);R('foreground',13,21,5,4,RK[1]);R('foreground',13,21,5,1,RK[0]);R('foreground',3,22,8,2,SAND[0])}
+if(v==='torn_sail'){Ln('base',3,22,28,6,WD[3]);Ln('base',3,23,28,7,WD[4]);for(let j=0;j<11;j++){const x=7+((j*3)%5),w=19-j%4*2-(j>7?j:0)+6;R('wall',x,11+j,w,1,j%4===2?SAND[1]:SAND[0])}R('decoration',13,15,4,4,'#c8903c');Ln('foreground',4,18,12,26,ROPE[1])}}
+/* ---------- 5. mysterious objects ---------- */
+function myst(b,v,f){const{P,R,Ln}=b,K=kit(b);
+if(v==='stone'){K.shadow(16,36,12,2);for(let j=0;j<30;j++){const w=j<2?8:j<4?12:j<7?16:18;R('wall',16-(w>>1),6+j,w,1,RK[1]);R('wall',16-(w>>1),6+j,2,1,RK[0]);R('wall',16+(w>>1)-3,6+j,3,1,RK[2])}const g=[TEAL[2],TEAL[1],TEAL[0],TEAL[1]][f];
+K.art('decoration',12,10,['  ggg  ',' g   g ','g  g  g',' g   g ','  ggg  '],{g});[[12,18,8],[11,22,4],[17,22,4],[13,26,7]].forEach(([x,y,w])=>R('decoration',x,y,w,1,g));Ln('decoration',22,12,19,17,RK[2]);R('foreground',6,31,7,3,LF[2]);R('foreground',7,30,3,1,LF[1]);K.stone('foreground',22,32,7,5);K.stone('foreground',3,34,6,4);R('roof',8,9,3,2,LF[1])}
+if(v==='journal'){K.shadow(16,25,13,2);R('base',5,9,22,16,'#6a3a2a');R('wall',7,8,19,14,'#9a5a3a');R('wall',7,8,19,1,'#c07a50');R('wall',7,8,3,14,'#7a4430');R('floor',8,22,19,2,SAND[0]);R('floor',9,23,17,1,SAND[1]);R('decoration',17,8,3,15,ROPE[1]);R('decoration',16,14,5,3,GOLD[2]);[[11,11],[12,18],[23,19]].forEach(([x,y])=>R('decoration',x,y,2,2,'#7a4430'));P('decoration',25,8,GOLD[1]);Ln('foreground',13,23,12,28,RED[1]);if(f%4===1)K.spark('foreground',27,6,2);if(f%4===2)K.spark('foreground',27,6,3)}
+if(v==='relic'){K.shadow(16,36,11,2);R('base',7,29,18,7,RK[1]);R('base',7,29,18,2,RK[0]);R('base',10,26,12,3,RK[2]);const y=[0,-1,-2,-1][f];
+K.art('wall',9,12+y,['     yyyy     ','   yyhhhhyy   ','  yhh    ddy  ',' yh  tttt  dy ',' yh tTwTtt dy ','yh  tTTTtt  dy','yh  ttTttt  dy',' yh  tttt  dy ',' yy  tttt  dy ','  yy      dy  ','   yyyddddd   ','     yddy     ','    yyyddd    '],{y:GOLD[2],h:GOLD[1],d:GOLD[3],t:TEAL[2],T:TEAL[1],w:'#fff'});[[5,10],[27,15],[6,22],[26,5]].forEach(([x,y],i)=>(i+f)%4<2&&K.spark('foreground',x,y,2,TEAL))}}
+/* ---------- 6. event effects ---------- */
+function swarm(b,v,f){const{P,R}=b,bees=v==='bees',n=bees?6:14;for(let i=0;i<n;i++){const a=f/8*6.283*(i%2?1:-1)+rnd(i)*6.283,x=Math.round(16+Math.cos(a)*(3+rnd(i+5)*10)),y=Math.round(16+Math.sin(a)*(2+rnd(i+11)*9));
+if(bees){const w=(f+i)%2;R('wall',x-2,y,5,3,GOLD[1]);R('wall',x-1,y,1,3,INK);R('wall',x+1,y,1,3,INK);P('wall',x+(i%2?3:-3),y+1,INK);R('roof',x-1,y-2+w,2,2-w,WT[0])}else{R('wall',x,y,2,2,i%3?'#4a3a30':'#5a6a30');if((f+i)%2){P('roof',x-1,y-1,'#d8e0d0');P('roof',x+2,y-1,'#d8e0d0')}else{P('roof',x-1,y,'#d8e0d0');P('roof',x+2,y,'#d8e0d0')}}}}
+function cropdmg(b,v){const{P,R,Ln}=b,K=kit(b),heavy=v==='heavy',n=heavy?8:v==='medium'?5:3;for(let i=0;i<n;i++){const x=3+Math.floor(rnd(i+1)*23),y=3+Math.floor(rnd(i+41)*24);R('base',x,y+1,6,2,'#8a6a40');R('base',x+1,y,3,4,'#8a6a40');Ln('decoration',x,y+3,x+5,y,'#a88438');P('decoration',x+5,y+1,'#6b4a30');if(heavy){R('foreground',x+2,y+4,3,1,WD[5]);P('foreground',x-1,y,SAND[2])}}for(let i=0;i<n;i++){const x=4+Math.floor(rnd(i+17)*22),y=6+Math.floor(rnd(i+29)*20);K.art('wall',x,y,['yy    ',' yys  ','   s y','   syy','   s  '],{y:heavy?'#a88438':'#c8a848',s:'#6b4a30'})}for(let i=0;i<n*3;i++)P('foreground',2+Math.floor(rnd(i+60)*28),2+Math.floor(rnd(i+90)*28),i%2?'#a88438':'#6b4a30')}
+function impact(b,v,f){const{P,R,Ln}=b,K=kit(b),cx=24,cy=34;if(f>=2)K.oval('shadow',cx,cy,9+Math.min(f,4),4,'#000');
+if(f>=2){K.oval('floor',cx,cy,8,3,'#3a2a22');K.oval('floor',cx,cy,4,1,f<5?'#d85a28':'#5a4a40')}
+if(f===0){Ln('roof',cx+3,0,cx-2,16,'#fff');Ln('roof',cx-2,16,cx+2,18,'#fff');Ln('roof',cx+2,18,cx,cy,'#fff')}
+if(f===1){K.oval('decoration',cx,cy-2,14,10,GOLD[1]);K.oval('decoration',cx,cy-2,9,7,GOLD[0]);K.oval('roof',cx,cy-2,4,3,'#fff')}
+if(f>=2&&f<=4){const r=(f-1)*6;for(let i=0;i<10;i++){const a=i/10*6.283;R('foreground',Math.round(cx+Math.cos(a)*r),Math.round(cy-3+Math.sin(a)*r*.6),2,2,i%2?GOLD[1]:'#f0a030')}}
+if(f>=3){const u=(f-3)*4;[[cx-4,cy-6],[cx+3,cy-10],[cx-1,cy-15]].forEach(([x,y],i)=>K.oval('decoration',x,y-u,4-(f>5?1:0)-i%2,3-(f>5?1:0),i%2?CL[0]:'#cfcac0'))}}
+function sparkle(b,v,f){const K=kit(b),pts=v==='burst'?[0,1,2,3,4,5,6,7].map(i=>{const a=i/8*6.283,r=3+f*1.8;return[Math.round(16+Math.cos(a)*r),Math.round(16+Math.sin(a)*r),f<5?(i%2?2:3):1]}).concat(f<3?[[16,16,5-f]]:[]):[[8,10],[23,7],[17,19],[7,24],[25,23]].map(([x,y],i)=>[x,y-((f+i*2)%8>>2),[0,1,2,3,4,3,2,1][(f+i*3)%8]]);pts.forEach(([x,y,s],i)=>K.spark('decoration',x,y,s,i%3===2?TEAL:GOLD))}
+/* ---------- 7. event icons (18x18) ---------- */
+const IP={y:GOLD[1],Y:GOLD[2],w:'#f4f0e0',r:RED[1],R:RED[2],b:WD[3],B:WD[2],d:WD[5],t:TEAL[1],T:TEAL[2],s:SAND[0],S:SAND[2],p:'#9c8eb4',P:'#675a82',a:WT[1],A:WT[2],g:LF[1],k:INK};
+const ICONS={
+mystery:['     pppppp     ','   pppppppppp   ','  ppPyyyyyyPpp  ',' ppPyyPPPPyyPpp ',' pPPyyPPPPyyPPp ',' pPPPPPPPPyyPPp ',' pPPPPPPPyyPPPp ',' pPPPPPPyyPPPPp ',' pPPPPPPyyPPPPp ',' pPPPPPPPPPPPPp ',' ppPPPPyyPPPPpp ','  ppPPPyyPPPpp  ','   pppppppppp   ','     pppppp     '],
+danger:['       rr       ','      rrrr      ','      ryyr      ','     ryyyyr     ','     ryddyr     ','    ryyddyyr    ','    ryyddyyr    ','   ryyyddyyyr   ','   ryyyddyyyr   ','  ryyyyyyyyyyr  ','  ryyyyddyyyyr  ',' ryyyyyddyyyyyr ',' rrrrrrrrrrrrrr ','RRRRRRRRRRRRRRRR'],
+new_arrival:['       d rrr    ','       drrr     ','       d        ','     wwdss      ','    wwwdsss     ','   wwwwdssss    ','  wwwwwdsssss   ',' wwwwwwdssssss  ','       d        ',' BBBBBBdBBBBBBB ','  bbbbbbbbbbbb  ','   bbbbbbbbbb   ','aaAAaaAAaaAAaaAA','  aaAAaaAAaaAA  '],
+decision:['       bb       ','  BBBBBbbBBBB   ',' BggggBbbBBBBBB ','  BBBBBbbBBBB   ','       bb       ','    SSSbbSSSSS  ','  SSSSSbbSttttS ','    SSSbbSSSSS  ','       bb       ','       bb       ','       bb       ','       bb       ','     ggbbgg     ','   gggggggggg   '],
+shelter:['       yy       ','      yyyy      ','    yyYYYYyy    ','   yYYYYYYYYy   ','  yyyyyyyyyyyy  ',' yYYYYYYYYYYYYy ','yyyyyyyyyyyyyyyy','  BBBBBBBBBBBB  ','  BaaBddddBBBB  ','  BaaBddddBaaB  ','  BBBBddydBaaB  ','  BBBBddddBBBB  ','  BBBBddddBBBB  ',' SSSSSSSSSSSSSS '],
+journal:['  bbbbbbbbbbbb  ',' bBBbBBBBBBBBBb ',' bBBbBBBBBBBBBb ',' bBBbByyyyyyBBb ',' bBBbByttttyBBb ',' bBBbByttttyBBb ',' bBBbByyyyyyBBb ',' bBBbBBBBBBBBBb ',' bBBbBBBBBBBBBb ',' bBBbBBBBBrrBBb ',' bbbbbbbbbrrbbb ','  wwwwwwwwrrww  ','  bbbbbbbbrrbb  ','         r      ']};
+function icon(b,v){kit(b).art('base',1,2,ICONS[v],IP)}
+async function saveFile(name,data){const d=window.claude&&await claude.use('downloads');if(d){try{await d.save({filename:name,data});return}catch(e){if(!e||e.code!=='declined')tt('Save failed');return}}const a=document.createElement('a');a.href=URL.createObjectURL(data instanceof Blob?data:new Blob([data]));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
+const png=(svg,w,h)=>new Promise(r=>{const i=new Image();i.onload=()=>{const k=document.createElement('canvas');k.width=w;k.height=h;const x=k.getContext('2d');x.imageSmoothingEnabled=false;x.drawImage(i,0,0,w,h);k.toBlob(r,'image/png')};i.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg)});
+
+/* ---------- asset registry ---------- */
+const GROUPS=['Mystery Crate','Survivor Raft','Thunderstorm','Beach Debris','Mysterious Objects','Event Effects','Event Icons'];
+const A={};
+const add=(id,name,group,w,h,fn,states,o={})=>A[id]=Object.assign({id,name,group,w,h,fn,states,kind:'effect',outline:true},o);
+const st=(label,frames=1,fps=0,loop=true,x={})=>Object.assign({label,frames,fps,loop},x);
+const obj=(fw,fh,collision,interaction,use,x={})=>Object.assign({kind:'object',fp:[fw,fh],collision,interaction,use},x);
+const ip=(x,y,facing,action)=>({x,y,facing,action});
+const around1=a=>[ip(0,1,'up',a),ip(-1,0,'right',a),ip(1,0,'left',a)];
+add('mystery_crate','Mystery Crate','Mystery Crate',32,32,crate,{closed:st('Closed'),damaged:st('Damaged'),suspicious:st('Suspicious',6,6),opened:st('Opened',2,3),broken:st('Broken'),opening:st('Opening',7,8,false,{next:'opened',events:{3:'lid_pop',6:'reveal_loot'}})},obj(1,1,[[0,0]],around1('inspect'),'Washed-up crate. Inspect, then play "opening" and switch to "opened".',{stateRules:{opened:{action:'loot'},broken:{collision:[],action:'salvage'}}}));
+const raftPts=[ip(0,2,'up','rescue'),ip(1,2,'up','rescue'),ip(2,2,'up','rescue')];
+add('survivor_raft','Survivor Raft','Survivor Raft',64,56,raft,{floating:st('Floating',4,4),approaching:st('Approaching shore',4,6),beached:st('Beached',4,3),damaged:st('Damaged',4,4)},obj(3,2,[[0,0],[1,0],[2,0],[0,1],[1,1],[2,1]],raftPts,'Brings survivors. Draw your own villager sprites at survivorSlots (feet position, sprite px).',{survivorSlots:[{x:22,y:44},{x:42,y:44}],stateRules:{floating:{terrain:'water',interaction:[]},approaching:{terrain:'shallow_water',interaction:[]},beached:{terrain:'shoreline'},damaged:{terrain:'shoreline',action:'salvage'}}}));
+add('storm_cloud','Storm Clouds','Thunderstorm',64,32,cloud,{grey:st('Gathering',4,3),storm:st('Dark + flash',4,5)},{layer:'sky',use:'Drift across the screen above all world sprites.'});
+add('lightning','Lightning Strike','Thunderstorm',32,64,bolt,{single:st('Single bolt',6,14,false,{events:{2:'impact'}}),forked:st('Forked bolt',6,14,false,{events:{2:'impact'}})},{outline:false,anchor:[15,63],layer:'sky',use:'Anchor is the strike point. Spawn lightning_impact there on frame 2.'});
+add('wind','Wind Particles','Thunderstorm',64,48,wind,{breeze:st('Breeze',8,8),gale:st('Gale',8,14)},{outline:false,tile:'x',layer:'weather',use:'Tiles horizontally.'});
+add('rain','Rain','Thunderstorm',64,64,rain,{light:st('Light rain',8,16),heavy:st('Heavy rain',8,20)},{outline:false,tile:'xy',layer:'weather',use:'Seamless 64×64 preview tile. The game distributes independent rain drops across the viewport.'});
+add('rain_splash','Rain Splashes','Thunderstorm',32,16,splash,{ground:st('Splashes',4,10)},{outline:false,layer:'ground_fx',use:'Scatter on ground and water during rain.'});
+[['driftwood','Driftwood',32,24,2,1,{wood:2}],['driftwood_pile','Driftwood Pile',32,24,2,1,{wood:5}],['broken_planks','Broken Planks',32,24,2,1,{wood:3}],['barrel','Washed-up Barrel',32,28,1,1,{food:3,wood:1}],['wreck_hull','Wreck Hull',48,36,3,2,{wood:12}],['salvage','Salvage Pile',32,28,2,1,{wood:3,stone:1,rope:2}],['torn_sail','Torn Sail',32,28,2,1,{cloth:3,rope:1}]].forEach(([v,n,w,h,fw,fh,yields])=>{const col=[];for(let y=0;y<fh;y++)for(let x=0;x<fw;x++)col.push([x,y]);add(v,n,'Beach Debris',w,h,(b)=>debris(b,v),{default:st('Default')},obj(fw,fh,col,[...Array(fw)].map((_,x)=>ip(x,fh,'up','salvage')),'Beach salvage. Remove after collecting.',{yields,terrain:'sand'}))});
+add('carved_stone','Ancient Carved Stone','Mysterious Objects',32,40,(b,s,f)=>myst(b,'stone',f),{glow:st('Pulsing runes',4,4)},obj(2,1,[[0,0],[1,0]],[ip(0,1,'up','study'),ip(1,1,'up','study')],'Study to unlock lore or research.'));
+add('weathered_journal','Weathered Journal','Mysterious Objects',32,32,(b,s,f)=>myst(b,'journal',f),{glint:st('Glinting',4,3)},obj(1,1,[],around1('read'),'Pick up to add an event journal entry.'));
+add('strange_relic','Strange Relic','Mysterious Objects',32,40,(b,s,f)=>myst(b,'relic',f),{hover:st('Hovering',4,5)},obj(1,1,[[0,0]],around1('examine'),'Rare discovery that can trigger a decision event.'));
+add('insect_swarm','Insect Swarm','Event Effects',32,32,(b,s,f)=>swarm(b,'bugs',f),{loop:st('Swarming',8,10)},{layer:'above',anchor:[16,28],use:'Place over affected crops.'});
+add('bees','Bees','Event Effects',32,32,(b,s,f)=>swarm(b,'bees',f),{loop:st('Buzzing',8,10)},{layer:'above',anchor:[16,28],use:'Place over hives or flowers.'});
+add('crop_damage','Crop Damage Overlay','Event Effects',32,32,cropdmg,{light:st('Light'),medium:st('Medium'),heavy:st('Heavy')},{outline:false,anchor:[16,32],layer:'overlay',use:'Draw on top of a 2×2 crop plot.'});
+add('lightning_impact','Lightning Impact','Event Effects',48,48,impact,{strike:st('Impact',7,12,false)},{outline:false,anchor:[24,34],layer:'above',use:'Anchor on the struck tile.'});
+add('discovery_sparkles','Discovery Sparkles','Event Effects',32,32,sparkle,{twinkle:st('Twinkle loop',8,8),burst:st('Discovery burst',7,12,false)},{outline:false,anchor:[16,24],layer:'above',use:'Loop over undiscovered items; burst on discovery.'});
+[['mystery','Mystery'],['danger','Danger'],['new_arrival','New Arrival'],['decision','Decision'],['shelter','Shelter'],['journal','Event Journal']].forEach(([v,n])=>add('icon_'+v,n,'Event Icons',18,18,b=>icon(b,v),{default:st('Default')},{kind:'icon',anchor:[9,9],layer:'ui',use:'UI icon. Scale by whole numbers only.'}));
+/* ---------- render ---------- */
+const cache={};
+function frame(id,s,f){const k=id+'|'+s+'|'+f;if(cache[k])return cache[k];const a=A[id],b=mkB(a.w,a.h);a.fn(b,s,f);let svg;if(a.outline)svg=finish(b,false);else svg='<g class="effect">'+ORD.map(n=>b.L[n]?`<g class="layer-${n}"${n==='shadow'?' fill-opacity=".22"':''}>${runs(b.L[n],a.w,a.h)}</g>`:'').join('')+'</g>';return cache[k]=svg}
+const wrap=(w,h,z,inner,title)=>`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w*z}" height="${h*z}" shape-rendering="crispEdges">${title?`<title>${title}</title>`:''}${inner}</svg>`;
+const solo=(id,s,f,z)=>wrap(A[id].w,A[id].h,z,frame(id,s,f),id+' '+s);
+const strip=(id,s,z)=>{const a=A[id],n=a.states[s].frames;return{w:a.w*n,h:a.h,svg:wrap(a.w*n,a.h,z,[...Array(n)].map((_,f)=>`<g transform="translate(${f*a.w} 0)">${frame(id,s,f)}</g>`).join(''),id+' '+s+' sheet')}};
+/* one row per state, frames left to right */
+function atlas(ids,z){let y=0,W=0,body='';const rects={};ids.forEach(id=>{const a=A[id];Object.keys(a.states).forEach(s=>{const n=a.states[s].frames;rects[id+'/'+s]={x:0,y,frameWidth:a.w,frameHeight:a.h,frames:n};for(let f=0;f<n;f++)body+=`<g transform="translate(${f*a.w} ${y})">${frame(id,s,f)}</g>`;W=Math.max(W,a.w*n);y+=a.h})});return{w:W,h:y,rects,svg:wrap(W,y,z,body,'Island Events atlas')}}
+/* footprint bottom-centre sits under the sprite */
+const originOf=a=>{const[fw,fh]=a.fp;return{x:(a.w-fw*16)/2,y:a.h-fh*16}};
+function meta(id){const a=A[id],o={id,name:a.name,group:a.group,kind:a.kind,tileSize:16,sprite:{width:a.w,height:a.h},animations:Object.fromEntries(Object.entries(a.states).map(([k,s])=>[k,Object.assign({frames:s.frames,fps:s.fps,loop:s.loop&&s.frames>1},s.next?{next:s.next}:{},s.events?{events:s.events}:{})])),purpose:a.use,layers:ORD.slice(0,-1)};
+if(a.kind==='object'){const[fw,fh]=a.fp,org=originOf(a);Object.assign(o,{footprint:{width:fw,height:fh},anchor:{x:a.w/2,y:a.h,note:'sprite px; place on the bottom-centre of the footprint'},footprintOriginInSprite:org,collisionTiles:a.collision,interactionPoints:a.interaction});['survivorSlots','yields','stateRules','terrain'].forEach(k=>a[k]&&(o[k]=a[k]))}else{const an=a.anchor||[a.w/2,a.h/2];Object.assign(o,{anchor:{x:an[0],y:an[1],note:'sprite px'},collisionTiles:[],interactionPoints:[],renderLayer:a.layer});if(a.tile)o.tileable=a.tile}return o}
+/* ---------- preview ---------- */
+const S={id:'mystery_crate',st:'closed',f:0,play:true,z:6,fp:true,bg:'checker'};let vill=null,last=0;
+const BG={checker:null,grass:'#73965B',sand:'#e2c98f',water:'#5a9cba',night:'#2b2c46'};
+function stageSVG(){const a=A[S.id],s=a.states[S.st],obj=a.kind==='object',pad=obj?20:8,vw=a.w+pad*2,vh=a.h+pad*2,z=Math.max(2,Math.min(S.z,Math.floor(640/vw)));let g='';
+if(BG[S.bg])g+=`<rect x="${-pad}" y="${-pad}" width="${vw}" height="${vh}" fill="${BG[S.bg]}"/>`;
+g+=frame(S.id,S.st,S.f);
+if(vill&&a.survivorSlots&&S.st!=='damaged'){const bob=S.st==='beached'?0:[0,0,1,1][S.f%4];a.survivorSlots.forEach(p=>g+=`<image href="${vill.url}" x="${p.x-vill.w/2}" y="${p.y+bob-vill.h}" width="${vill.w}" height="${vill.h}" style="image-rendering:pixelated"/>`)}
+if(S.fp){const T=(x,y,c,l)=>`<rect x="${x}" y="${y}" width="16" height="16" fill="${c}" fill-opacity=".3" stroke="${c}" stroke-width=".5"/><text x="${x+8}" y="${y+11}" font-size="5" text-anchor="middle" fill="#fff">${l}</text>`;
+const an=meta(S.id).anchor;if(obj){const org=originOf(a),r=(a.stateRules||{})[S.st]||{};(r.collision||a.collision).forEach(([x,y])=>g+=T(org.x+x*16,org.y+y*16,'#d33','■'));(r.interaction||a.interaction).forEach(p=>g+=T(org.x+p.x*16,org.y+p.y*16,'#a5e','I'));(a.survivorSlots||[]).forEach(p=>g+=`<circle cx="${p.x}" cy="${p.y}" r="2" fill="#3c3"/>`)}g+=`<path d="M${an.x-3} ${an.y}h6M${an.x} ${an.y-3}v6" stroke="#fff" stroke-width=".5"/>`}
+return`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-pad} ${-pad} ${vw} ${vh}" width="${vw*z}" height="${vh*z}" shape-rendering="crispEdges">${g}</svg>`}
+function draw(){const s=A[S.id].states[S.st];$('#main').innerHTML=stageSVG();$('#fno').textContent=`Frame ${S.f+1} / ${s.frames}`+(s.fps?` · ${s.fps} fps · ${s.loop?'loop':'once'}`:'')}
+function refresh(){const a=A[S.id];if(!a.states[S.st])S.st=Object.keys(a.states)[0];S.f=0;const s=a.states[S.st];
+$('#title').textContent=a.name;$('#ssel').innerHTML=Object.entries(a.states).map(([k,v])=>`<button data-s="${k}" class="${k===S.st?'on':''}">${v.label}</button>`).join('');
+$('#anim').style.display=s.frames>1?'':'none';$('#play').textContent=S.play?'Pause':'Play';
+$('#strip').innerHTML=s.frames>1?[...Array(s.frames)].map((_,f)=>`<div class="cell" data-f="${f}"><div>${solo(S.id,S.st,f,2)}</div>${f+1}</div>`).join(''):'';
+$('#vrow').style.display=a.survivorSlots?'':'none';
+const m=meta(S.id),J=JSON.stringify,rows=[['Asset ID',m.id],['Group / kind',m.group+' / '+m.kind],['Sprite size',a.w+'×'+a.h+' px'],['Footprint',m.footprint?m.footprint.width+'×'+m.footprint.height+' tiles':'none'],['Anchor',`(${m.anchor.x}, ${m.anchor.y}) px`],['Collision',J(m.collisionTiles)],['Interaction',m.interactionPoints.map(p=>`(${p.x},${p.y}) ${p.facing} ${p.action}`).join('; ')||'—'],['Use',m.purpose]];
+$('#insp').innerHTML=rows.map(r=>`<tr><td>${r[0]}</td><td>${esc(r[1])}</td></tr>`).join('');$('#json').textContent=J(m,null,1);
+document.querySelectorAll('#gal .cell').forEach(c=>c.classList.toggle('sel',c.dataset.id===S.id&&c.dataset.s===S.st));draw()}
+const thumbs=[];
+function gallery(){$('#gal').innerHTML=GROUPS.map(g=>`<div><b>${g}</b><div class="grow">${Object.values(A).filter(a=>a.group===g).flatMap(a=>Object.entries(a.states).map(([k,v])=>`<div class="cell" tabindex="0" data-id="${a.id}" data-s="${k}"><div data-t></div>${a.name}${Object.keys(a.states).length>1?'<br>'+v.label:''}</div>`)).join('')}</div></div>`).join('');
+document.querySelectorAll('#gal .cell').forEach(c=>{const t={el:c.firstElementChild,id:c.dataset.id,s:c.dataset.s,f:-1};thumbs.push(t);paint(t,0)})}
+function paint(t,ms){const a=A[t.id],s=a.states[t.s];let f=0;if(s.frames>1){const n=Math.floor(ms/1000*s.fps),len=s.loop?s.frames:s.frames+Math.ceil(s.fps*.8);f=Math.min(n%len,s.frames-1)}if(f!==t.f){t.f=f;t.el.innerHTML=solo(t.id,t.s,f,a.w<=18?3:a.w>=64?1.5:2)}}
+let acc=0;
+function tick(ms){const dt=Math.min(100,ms-last);last=ms;const s=A[S.id].states[S.st];if(S.play&&s.frames>1){acc+=dt;const hold=!s.loop&&S.f===s.frames-1?900:1000/s.fps;if(acc>=hold){acc=0;S.f=(S.f+1)%s.frames;draw()}}if(!matchMedia('(prefers-reduced-motion: reduce)').matches)thumbs.forEach(t=>paint(t,ms));requestAnimationFrame(tick)}
+/* ---------- storm scene preview ---------- */
+let sf=0;
+function scene(){const put=(id,s,x,y,fr)=>`<g transform="translate(${x} ${y})">${frame(id,s,(fr===undefined?sf:fr)%A[id].states[s].frames)}</g>`;let g='<rect width="256" height="144" fill="#5a9cba"/><path fill="#e2c98f" d="M0 72h48v-6h80v6h64v-6h64v78H0z"/><path fill="#73965B" d="M0 112h64v-8h96v8h96v32H0z"/>';
+g+=put('survivor_raft','approaching',96,26)+put('wreck_hull','default',6,56)+put('mystery_crate','suspicious',60,76)+put('broken_planks','default',170,74)+put('carved_stone','glow',206,86)+put('driftwood','default',104,86)+put('weathered_journal','glint',142,94)+put('discovery_sparkles','twinkle',142,86)+put('bees','loop',26,104);
+const t=sf%30;if(t<6)g+=put('lightning','forked',176,10,t);if(t>=2&&t<9)g+=put('lightning_impact','strike',168,39,t-2);
+g+='<rect width="256" height="144" fill="#2b2c46" opacity=".22"/>';[[-6,0],[62,-6],[132,-2],[198,-4]].forEach(([x,y],i)=>g+=put('storm_cloud',i%2?'storm':'grey',x,y));
+for(let y=0;y<144;y+=64)for(let x=0;x<256;x+=64)g+=put('rain','heavy',x,y);g+=put('wind','gale',20,40)+put('wind','gale',150,70);
+$('#scene').innerHTML=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 144" style="width:100%;height:auto" shape-rendering="crispEdges">${g}</svg>`}
+/* ---------- events ---------- */
+const tt=m=>{const t=$('#toast');t.textContent=m;t.style.opacity=1;clearTimeout(tt.h);tt.h=setTimeout(()=>t.style.opacity=0,1800)};
+document.addEventListener('click',e=>{const c=e.target.closest('#gal .cell');if(c){S.id=c.dataset.id;S.st=c.dataset.s;refresh();window.scrollTo({top:0,behavior:'smooth'});return}const fc=e.target.closest('[data-f]');if(fc){S.play=false;$('#play').textContent='Play';S.f=+fc.dataset.f;draw()}});
+$('#gal').onkeydown=e=>{if(e.key==='Enter')e.target.click()};
+$('#ssel').onclick=e=>{const k=e.target.dataset.s;if(k){S.st=k;S.play=true;refresh()}};
+$('#play').onclick=()=>{S.play=!S.play;$('#play').textContent=S.play?'Pause':'Play'};
+$('#step').onclick=()=>{S.play=false;$('#play').textContent='Play';S.f=(S.f+1)%A[S.id].states[S.st].frames;draw()};
+$('#zoom').onchange=e=>{S.z=+e.target.value;draw()};$('#fp').onchange=e=>{S.fp=e.target.checked;draw()};$('#bg').onchange=e=>{S.bg=e.target.value;draw()};
+$('#vill').onchange=e=>{const file=e.target.files[0];if(!file)return;const r=new FileReader();r.onload=()=>{const i=new Image();i.onload=()=>{vill={url:r.result,w:i.naturalWidth,h:i.naturalHeight};draw()};i.onerror=()=>tt('Could not read that image');i.src=r.result};r.readAsDataURL(file)};
+$('#cpj').onclick=async()=>{const t=$('#json').textContent;try{await navigator.clipboard.writeText(t)}catch(e){const a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();try{document.execCommand('copy')}catch(_){}a.remove()}tt('Copied')};
+document.querySelectorAll('[data-x]').forEach(b=>b.onclick=async()=>{const k=b.dataset.x,z=+$('#xs').value,id=S.id,s=S.st,a=A[id],n=`${id}_${s}`;
+if(k==='svg')return saveFile(`${n}_${S.f+1}.svg`,solo(id,s,S.f,1));if(k==='png')return saveFile(`${n}_${S.f+1}.png`,await png(solo(id,s,S.f,z),a.w*z,a.h*z));
+if(k==='ssvg')return saveFile(n+'_sheet.svg',strip(id,s,1).svg);if(k==='spng'){const h=strip(id,s,z);return saveFile(n+'_sheet.png',await png(h.svg,h.w*z,h.h*z))}
+if(k==='meta')return saveFile(id+'_metadata.json',JSON.stringify(meta(id),null,1));
+const at=atlas(Object.keys(A),k==='apng'?z:1);if(k==='asvg')return saveFile('island_events_atlas.svg',at.svg);if(k==='apng')return saveFile('island_events_atlas.png',await png(at.svg,at.w*z,at.h*z));
+if(k==='all')return saveFile('island_events_metadata.json',JSON.stringify({tileSize:16,coordinateSystem:'interaction and collision tiles are relative to the footprint top-left; anchors are sprite px',atlas:{image:'island_events_atlas.png',scale:1,width:at.w,height:at.h,rects:at.rects},assets:Object.keys(A).map(meta)},null,1))});
+gallery();refresh();scene();requestAnimationFrame(tick);
+if(!matchMedia('(prefers-reduced-motion: reduce)').matches)setInterval(()=>{sf++;scene()},100);
+</script></body></html>

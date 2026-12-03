@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createAssets, describeInteraction } from '../src/assets.js';
-import { findRoute, screenToWorld, tileToWorld, walkable, worldToScreen, worldToTile, zoomAt } from '../src/geometry.js';
-import { approachObject, buildingPoints, createResourceManager, createWorld, habitatAllows, moveVillager, previewPlacement, updateWorld } from '../src/world.js';
+import { findRoute, neighbors, screenToWorld, tileToWorld, walkable, worldToScreen, worldToTile, zoomAt } from '../src/geometry.js';
+import { approachObject, buildingPoints, createResourceManager, createWorld, habitatAllows, moveVillager, previewPlacement, updateIslandPreview, updateWorld } from '../src/world.js';
 import { construction, createFarmPlots, economy } from '../src/progression.js';
 import { readStudioModules } from '../tools/studios.js';
 import { musicTrack } from '../src/ui.js';
@@ -20,6 +20,7 @@ import { advanceOffline, readVillage, restoreVillage, saveVillage } from '../src
 import { skillProgress, villagerBlink, villagerExpression, villagerPortraitExpression } from '../src/villagers.js';
 import { foodSecurity, illnessSeverity, phaseDuration, survival } from '../src/survival.js';
 import { CLOCK_CONFIG } from '../src/climate.js';
+import { technologyCost } from '../src/technology.js';
 
 const { uiCss, ...modules } = await readStudioModules();
 const studios = Object.fromEntries(await Promise.all(Object.entries(modules).map(async ([key, code]) => [
@@ -31,6 +32,18 @@ const map = assets.terrain.metadata;
 function runUntil(world, condition, limit = 120) {
   for (let elapsed = 0; elapsed < limit && !condition(); elapsed += 0.1) updateWorld(world, 0.1);
   assert.ok(condition(), 'Simulation did not reach its expected result');
+}
+
+function completedResearchHut(world, game) {
+  for (const [key, cost] of Object.entries(construction.research_hut)) {
+    world.resources.add(key, Math.max(0, cost - world.resources.get(key)));
+  }
+  const tiles = map.buildingZones.filter(zone => zone.allowedBuildingTypes.includes('research_hut')).flatMap(zone => zone.tiles);
+  assert.ok(tiles.some(([x, y]) => game.place('research_hut', { x, y }) === null));
+  const site = world.state.buildings.at(-1);
+  Object.assign(site, { progress: 4, state: 'completed' });
+  game.refreshCollision();
+  return site;
 }
 
 test('dropping villagers on resources starts repeat work, builds skill, and delivers resources', () => {
@@ -99,11 +112,11 @@ test('job drop previews use the same reachable tile and assignment rules as rele
   assert.equal(preview(fishing).label, 'Fish');
   assert.deepEqual(preview(fishing).tile, { ...fishing.standPosition, facing: fishing.facing });
   world.state.worldFlags.light_campfire = true;
-  assert.equal(preview(camp).label, 'Research');
+  assert.match(preview(camp).issue, /Research Hut/);
   patient.needs.health = 60;
   world.state.abilities.heal = true;
   assert.equal(game.inspectDrop(villager, patient.tile, { kind: 'villager', id: patient.id }).label, 'Heal');
-  for (const key of ['wood', 'stone', 'food']) world.resources.add(key, 100);
+  for (const key of ['wood', 'stone']) world.resources.add(key, 100);
   const zone = map.buildingZones.find(entry => entry.allowedBuildingTypes.includes('house'));
   assert.ok(zone.tiles.some(([x, y]) => game.place('house', { x, y }) === null));
   const [site] = world.state.buildings;
@@ -298,7 +311,7 @@ test('ranked gatherers deliver more over equal time and need fewer trips for the
     world.state.villagers = [villager];
     villager.quirks = [];
     villager.skills.gather = xp;
-    world.resources.add('food', 100);
+    world.resources.add('food', 35);
     game.setDiagnostics(true);
     const bush = map.objects.find(object => object.type === 'berry_bush');
     assert.equal(game.drop(villager, bush.tile, { kind: 'object', id: bush.id }), null);
@@ -339,8 +352,8 @@ test('building, research and healing ranks improve completed outcomes in the liv
     const buildingSeconds = world.state.time.seconds;
     assert.equal(worker.skills.build - xp, 4);
     worker.needs.energy = 100;
-    const camp = map.objects.find(object => object.type === 'campfire_site');
-    assert.equal(game.drop(worker, camp.tile, { kind: 'object', id: camp.id }), null);
+    const hut = completedResearchHut(world, game);
+    assert.equal(game.drop(worker, hut.tile, { kind: 'building', id: hut.id }), null);
     runUntil(world, () => worker.skills.research > xp);
     const knowledge = world.resources.get('knowledge');
     world.state.abilities.heal = true;
@@ -352,7 +365,7 @@ test('building, research and healing ranks improve completed outcomes in the liv
     return { buildingSeconds, knowledge, health: patient.needs.health, burden: patient.illness?.burden };
   });
   assert.ok(report[2].buildingSeconds < report[1].buildingSeconds && report[1].buildingSeconds < report[0].buildingSeconds);
-  assert.deepEqual(report.map(result => result.knowledge), [2, 3, 4]);
+  assert.deepEqual(report.map(result => result.knowledge), [3, 4, 5]);
   assert.ok(report[2].health > report[1].health && report[1].health > report[0].health);
   assert.ok(report[2].burden < report[1].burden && report[1].burden < report[0].burden);
   t.diagnostic(`House completion in simulation seconds: ${report.map(result => result.buildingSeconds.toFixed(1)).join('/')}`);
@@ -408,6 +421,7 @@ test('work preferences survive saves, give manual commands precedence, and resum
   world.state.villagers = [worker, idle];
   world.state.worldFlags.light_campfire = true;
   world.state.resources.food = 5;
+  completedResearchHut(world, game);
   game.setWorkPreference(worker, 'research');
   game.setWorkPreference(idle, 'rest');
   runUntil(world, () => worker.work?.job === 'research');
@@ -439,10 +453,10 @@ test('paused, cancelled and idle simulation grants no XP, while speeds agree at 
     const villager = world.state.villagers[0];
     world.state.villagers = [villager];
     world.state.worldFlags.light_campfire = true;
-    const camp = map.objects.find(object => object.type === 'campfire_site');
-    const ref = { kind: 'object', id: camp.id };
+    const hut = completedResearchHut(world, game);
+    const ref = { kind: 'building', id: hut.id };
     game.setWorkPreference(villager, 'rest');
-    assert.equal(game.drop(villager, camp.tile, ref), null);
+    assert.equal(game.drop(villager, hut.tile, ref), null);
     world.state.time.paused = true;
     updateWorld(world, 10);
     assert.equal(villager.skills.research, undefined);
@@ -460,7 +474,7 @@ test('paused, cancelled and idle simulation grants no XP, while speeds agree at 
     assert.equal(villager.skills.research, undefined);
 
     game.setWorkPreference(villager, 'research');
-    assert.equal(game.drop(villager, camp.tile, ref), null);
+    assert.equal(game.drop(villager, hut.tile, ref), null);
     world.state.time.speed = speed;
     for (let i = 0; i < 200; i++) updateWorld(world, 0.1 / speed);
     return { xp: villager.skills.research, knowledge: world.resources.get('knowledge') };
@@ -620,20 +634,22 @@ test('the island journal progression can unlock and complete every landmark', ()
   world.resources.add('stone', 100);
   world.resources.add('food', 100);
   complete('light_campfire');
-  assert.equal(game.assign(kai, { kind: 'object', id: 'campfire_site_001' }), null);
+  const hut = completedResearchHut(world, game);
+  assert.equal(game.assign(kai, { kind: 'building', id: hut.id }), null);
   runUntil(world, () => world.resources.get('knowledge') >= 2);
   const spring = map.objects.find(object => object.type === 'spring');
   assert.equal(game.inspectDrop(luna, spring.tile, { kind: 'object', id: spring.id }).label, 'Restore Spring');
   complete('unblock_spring');
   assert.equal(world.state.objects[spring.id].art, 'spring_clear');
   assert.ok(world.state.crops.length);
-  world.resources.add('knowledge', 300);
+  world.resources.add('knowledge', 1200);
   assert.equal(game.research('farm'), null);
   const crop = world.state.crops[0];
+  assert.match(game.assign(world.state.villagers[2], { kind: 'crop', id: crop.id }), /Restore the garden/);
+  complete('restore_garden');
   assert.equal(game.assign(world.state.villagers[2], { kind: 'crop', id: crop.id }), null);
   runUntil(world, () => crop.stage === 3);
   runUntil(world, () => crop.stage === 0);
-  complete('restore_garden');
   assert.equal(game.research('fish'), null);
   const angler = world.state.villagers[4];
   const spot = map.fishingSpots.find(entry => !entry.requires.includes('bridge_repaired')
@@ -650,6 +666,8 @@ test('the island journal progression can unlock and complete every landmark', ()
   complete('light_cave');
   assert.equal(game.research('ancient_knowledge'), null);
   complete('open_waterfall_passage');
+  assert.equal(game.research('construction', 3), null);
+  assert.equal(game.research('spirituality', 3), null);
   complete('restore_monument');
   assert.equal(world.state.achievements.island_restored, true);
 });
@@ -702,7 +720,7 @@ test('building, families, healing, collectible discovery, and local saves work t
   world.resources.add('wood', 80);
   world.resources.add('stone', 50);
   world.resources.add('food', 60);
-  world.resources.add('knowledge', 30);
+  world.resources.add('knowledge', technologyCost('medicine', 2));
   const zone = map.buildingZones.find(entry => entry.allowedBuildingTypes.includes('family_house'));
   assert.ok(zone.tiles.some(([x, y]) => game.place('family_house', { x, y }) === null));
   const site = world.state.buildings[0];
@@ -751,14 +769,14 @@ test('food forecast matches real early consumption and a dedicated gatherer prev
     const expected = foodSecurity(world.state);
     assert.equal(expected.daily, 32.64);
     assert.equal(expected.reserve, 28 / expected.daily);
-    const camp = map.objects.find(object => object.type === 'campfire_site');
     const bush = map.objects.find(object => object.type === 'berry_bush' && object.interactionPoints.length);
     const initialBerries = world.state.objects[bush.id].amount;
     assert.equal(initialBerries, survival.berryCapacity);
     world.state.worldFlags.light_campfire = true;
     for (const worker of [a, b]) {
+      const hut = completedResearchHut(world, game);
       game.setWorkPreference(worker, 'research');
-      assert.equal(game.drop(worker, camp.interactionPoints[0], { kind: 'object', id: camp.id }), null);
+      assert.equal(game.drop(worker, hut.tile, { kind: 'building', id: hut.id }), null);
     }
     if (assignFood) {
       game.setWorkPreference(a, 'gathering');
@@ -790,6 +808,7 @@ test('fishing adds a reliable bonus and crops grow before paying a larger harves
   runUntil(world, () => !worker.work);
   assert.equal(worker.skills.fish, 1);
   const crop = { id: 'test_crop', tile: { ...worker.tile }, cropType: map.farmingZones[0].cropTypes[0], stage: 0 };
+  world.state.worldFlags.restore_garden = true;
   world.state.crops = [crop];
   const cropRef = { kind: 'crop', id: crop.id };
   assert.equal(game.drop(worker, crop.tile, cropRef), null);
@@ -814,13 +833,17 @@ function economyFixture() {
   world.state.abilities.hunt = world.state.abilities.fish = world.state.abilities.farm = true;
   Object.assign(world.state.worldFlags, { light_campfire: true, unblock_spring: true, restore_garden: true, repair_bridge: true });
   world.state.crops = createFarmPlots(map);
-  for (const [key, value] of Object.entries({ wood: 200, stone: 100, food: 300, knowledge: 40 })) world.resources.add(key, value);
+  for (const [key, value] of Object.entries({ wood: 200, stone: 100, food: 35, knowledge: 120 })) world.resources.add(key, value);
   for (const worker of world.state.villagers) game.setWorkPreference(worker, 'rest');
   game.refreshCollision();
   return { world, game };
 }
 
 function buildForEconomy(world, game, type, around = { x: 25, y: 40 }) {
+  const branch = { crafting_hut: 'construction', school: 'science', healing_hut: 'medicine' }[type];
+  if (branch && world.state.technology.levels[branch] === 1) {
+    assert.equal(game.research(branch, 2), null);
+  }
   const tiles = Array.from({ length: map.meta.width * map.meta.height }, (_, index) =>
     ({ x: index % map.meta.width, y: Math.floor(index / map.meta.width) }));
   const distance = tile => Math.abs(tile.x - around.x) + Math.abs(tile.y - around.y);
@@ -837,14 +860,14 @@ function buildForEconomy(world, game, type, around = { x: 25, y: 40 }) {
   return site;
 }
 
-test('all ten buildings use normal placement, materials, construction, and slot restoration', t => {
+test('buildings use normal placement, materials, construction, and slot restoration', t => {
   for (const [type, costs] of Object.entries(construction)) {
     const { world, game } = economyFixture();
     const definition = assets.buildings.find(item => item.type === type);
     if (type === 'farm_building' || type === 'fishing_dock') {
       const key = type === 'farm_building' ? 'farm' : 'fish';
       world.state.abilities[key] = false;
-      assert.match(game.place(type, { x: 24, y: 40 }), /Learn .* first/);
+      assert.match(game.place(type, { x: 24, y: 40 }), /Unlock .* first/);
       world.state.abilities[key] = true;
     }
     const bad = previewPlacement(world, definition, { x: -2, y: -2 });
@@ -867,6 +890,74 @@ test('all ten buildings use normal placement, materials, construction, and slot 
     assert.equal(loaded.resources.get('stone'), before.stone - costs.stone);
     t.diagnostic(type + ' completed at ' + JSON.stringify(site.tile));
   }
+});
+
+test('only completed storage raises the separate stockpile limits and capacity survives reload', () => {
+  const { world, game } = economyFixture();
+  const { resources } = world;
+  const capacities = manager => ['food', 'wood', 'stone', 'knowledge'].map(key => manager.limit(key));
+  assert.deepEqual(capacities(resources), [120, 80, 60, Infinity]);
+  const first = buildForEconomy(world, game, 'food_storage');
+  assert.deepEqual(capacities(resources), [320, 80, 60, Infinity]);
+  const second = buildForEconomy(world, game, 'food_storage');
+  const shed = buildForEconomy(world, game, 'supply_storage');
+  const production = assets.registry.get('building:supply_storage_completed').metadata.production;
+  const woodMax = 80 + production.woodCapacity;
+  const stoneMax = 60 + production.stoneCapacity;
+  assert.deepEqual(capacities(resources), [520, woodMax, stoneMax, Infinity]);
+  assert.equal(resources.add('food', 900), 520);
+  assert.equal(resources.add('wood', 900), woodMax);
+  assert.equal(resources.add('stone', 900), stoneMax);
+  assert.ok(resources.add('knowledge', 1000) >= 1000);
+  const loaded = createWorld(assets);
+  assert.ok(restoreVillage(loaded, { state: structuredClone(world.state) }));
+  assert.deepEqual(capacities(loaded.resources), [520, woodMax, stoneMax, Infinity]);
+  const restored = startGameplay(loaded);
+  assert.equal(restored.destroyBuilding(first.id), null);
+  assert.deepEqual(capacities(loaded.resources), [320, woodMax, stoneMax, Infinity]);
+  assert.equal(loaded.resources.add('food', 1), 520);
+  loaded.resources.remove('food', 201);
+  assert.equal(loaded.resources.add('food', 10), 320);
+  assert.ok(loaded.state.buildings.some(site => site.id === second.id));
+  assert.equal(restored.destroyBuilding(shed.id), null);
+  assert.deepEqual(capacities(loaded.resources), [320, 80, 60, Infinity]);
+  assert.equal(loaded.resources.get('wood'), woodMax);
+  assert.equal(loaded.resources.get('stone'), stoneMax);
+});
+
+test('a delivery waits with its original haul at a full stockpile and credits it once after space opens', () => {
+  const world = createWorld(assets);
+  const game = startGameplay(world);
+  const [worker, ...others] = world.state.villagers;
+  for (const villager of [worker, ...others]) game.setWorkPreference(villager, 'rest');
+  const tree = map.objects.find(object => object.type === 'tree' && findRoute(world.collision, worker.tile, object.interactionPoints));
+  const camp = map.objects.find(object => object.type === 'campfire_site');
+  const ref = { kind: 'object', id: tree.id };
+  assert.equal(game.drop(worker, tree.tile, ref), null);
+  runUntil(world, () => worker.work?.phase === 'deliver');
+  const haul = worker.work.haul;
+  const remaining = world.state.objects[tree.id].amount;
+  const cap = world.resources.limit('wood');
+  world.resources.add('wood', cap);
+  game.pickUp(worker);
+  assert.equal(game.drop(worker, camp.tile, { kind: 'object', id: camp.id }), null);
+  assert.equal(worker.work.haul, haul);
+  assert.match(worker.activity, /Waiting for wood storage/);
+  assert.equal(world.state.objects[tree.id].amount, remaining);
+  assert.equal(worker.skills.chop, undefined);
+  const loaded = createWorld(assets);
+  assert.ok(restoreVillage(loaded, { state: structuredClone(world.state) }));
+  const restored = startGameplay(loaded);
+  const member = loaded.state.villagers[0];
+  updateWorld(loaded, 0.5);
+  assert.equal(member.work.haul, haul);
+  loaded.resources.remove('wood', haul);
+  runUntil(loaded, () => !member.work);
+  updateWorld(loaded, 0.5);
+  assert.equal(loaded.resources.get('wood'), cap);
+  assert.equal(loaded.state.objects[tree.id].amount, remaining - haul);
+  assert.equal(member.skills.chop, 1);
+  assert.match(restored.assign(member, ref), /Wood storage is full/);
 });
 
 test('ordinary buildings fit multiple regions and protect landmark and crop access', () => {
@@ -1036,16 +1127,16 @@ test('shared resources and progression remain viable with a specialized village 
   world.state.worldFlags.repair_bridge = false;
   game.refreshCollision();
   const [forager, lumberjack, miner, child, researcher] = world.state.villagers;
-  const assign = (worker, source, pref) => {
+  const assign = (worker, source, pref, kind = 'object') => {
     game.setWorkPreference(worker, pref);
-    assert.equal(game.drop(worker, source.tile, { kind: 'object', id: source.id }), null);
+    assert.equal(game.drop(worker, source.tile, { kind, id: source.id }), null);
   };
   const bush = map.objects.find(object => object.type === 'berry_bush');
   const tree = map.objects.find(object => object.type === 'tree'
     && findRoute(world.collision, lumberjack.tile, object.interactionPoints));
   const stone = map.objects.find(object => object.resource?.type === 'stone'
     && findRoute(world.collision, miner.tile, object.interactionPoints));
-  const camp = map.objects.find(object => object.type === 'campfire_site');
+  const hut = completedResearchHut(world, game);
   world.resources.remove('knowledge', world.resources.get('knowledge'));
   game.setDiagnostics(true);
   assign(forager, bush, 'gathering');
@@ -1054,18 +1145,18 @@ test('shared resources and progression remain viable with a specialized village 
   assign(child, otherBush, 'gathering');
   assign(lumberjack, tree, 'gathering');
   assign(miner, stone, 'gathering');
-  assign(researcher, camp, 'research');
+  assign(researcher, hut, 'research', 'building');
   let firstUnlock;
   for (let step = 0; step < 720; step++) {
     updateWorld(world, 0.4);
-    if (firstUnlock === undefined && world.resources.get('knowledge') >= 10) {
+    if (firstUnlock === undefined && world.resources.get('knowledge') >= technologyCost('medicine', 2)) {
       assert.equal(game.research('heal'), null);
       firstUnlock = world.state.time.seconds;
     }
   }
   const measured = world.state.villagers.map(worker => game.diagnosticsFor(worker.id));
   assert.ok(measured[0]['Delivered · food'] > 0 && measured[1]['Delivered · wood'] > 0 && measured[2]['Delivered · stone'] > 0);
-  assert.ok(firstUnlock > 0 && measured[4]['Knowledge produced'] >= 10);
+  assert.ok(firstUnlock > 0 && measured[4]['Knowledge produced'] >= technologyCost('medicine', 2));
   assert.equal(world.state.villagers.length, 5);
   assert.ok(child.needs.hunger > 50);
   const meals = measured.reduce((sum, worker) => sum + (worker['Food consumed'] || 0), 0);
@@ -1079,7 +1170,13 @@ test('shared resources and progression remain viable with a specialized village 
   for (const source of map.objects.filter(object => object.resource?.type === 'stone')) world.state.objects[source.id].amount = 0;
   world.resources.remove('stone', world.resources.get('stone') - 20);
   const house = assets.buildings.find(item => item.type === 'house');
-  const tile = { x: 25, y: 38 };
+  const tile = map.buildingZones.filter(zone => zone.allowedBuildingTypes.includes('house')).flatMap(zone => zone.tiles)
+    .map(([x, y]) => ({ x, y })).find(candidate => {
+      const preview = previewPlacement(world, house, candidate);
+      return preview.allowed && !preview.tiles.some(point => world.state.villagers.some(member =>
+        point.x === member.tile.x && point.y === member.tile.y));
+    });
+  assert.ok(tile);
   assert.equal(previewPlacement(world, house, tile).allowed, true);
   assert.match(game.place('house', tile), /Keep enough Stone/);
   assert.equal(world.resources.get('stone'), 20);
@@ -1099,7 +1196,7 @@ test('shared resources and progression remain viable with a specialized village 
   assert.equal(recoverable.state.objects[quarry.id].amount, 20);
 });
 
-test('the same researcher produces extra knowledge at the hut and a saved crop plan persists', () => {
+test('the Research Hut produces Tech Points and a saved crop plan persists', () => {
   const { world, game } = economyFixture();
   const worker = world.state.villagers[0];
   const hut = buildForEconomy(world, game, 'research_hut');
@@ -1112,7 +1209,7 @@ test('the same researcher produces extra knowledge at the hut and a saved crop p
     runUntil(world, () => world.resources.get('knowledge') > knowledge);
     return world.resources.get('knowledge') - knowledge;
   }
-  assert.equal(firstCycle({ kind: 'object', id: camp.id }, camp.tile), 2);
+  assert.match(game.assign(worker, { kind: 'object', id: camp.id }), /Research Hut/);
   assert.equal(firstCycle({ kind: 'building', id: hut.id }, hut.tile), 3);
   const [plot] = world.state.crops;
   game.configureCrop(plot.id, 'potato');
@@ -1182,7 +1279,8 @@ test('family commands build familiarity and reserve a pregnancy that survives a 
   world.state.villagers = [mother, father];
   game.setWorkPreference(mother, 'rest');
   game.setWorkPreference(father, 'rest');
-  world.resources.add('food', 1400);
+  // Model a well-stocked older settlement for this multi-day family scenario.
+  world.state.resources.food = 1400;
   world.resources.add('wood', 80);
   world.resources.add('stone', 60);
   const zone = map.buildingZones.find(entry => entry.allowedBuildingTypes.includes('family_house'));
@@ -1213,7 +1311,7 @@ test('family commands build familiarity and reserve a pregnancy that survives a 
   const food = world.resources.get('food');
   world.resources.remove('food', food);
   assert.match(game.assign(mother, ref), /Store \d+ Food/);
-  world.resources.add('food', food);
+  world.state.resources.food = food;
   together();
   assert.equal(world.state.villagers.length, 2);
   assert.ok(mother.pregnancy.dueAt > world.state.time.seconds + survival.pregnancySeconds - 1);
@@ -1245,11 +1343,11 @@ test('family commands build familiarity and reserve a pregnancy that survives a 
   assert.equal(a.carryingBaby, baby.id);
   assert.deepEqual(baby.position, a.position);
   assert.match(restored.drop(baby, a.tile), /nursery/);
-  const study = map.objects.find(object => object.type === 'campfire_site');
+  const study = completedResearchHut(loaded, restored);
   const stone = map.objects.find(object => object.type === 'harvestable_rock');
   assert.match(restored.assign(a, { kind: 'object', id: stone.id }), /caregiver/);
   loaded.state.worldFlags.light_campfire = true;
-  assert.equal(restored.assign(a, { kind: 'object', id: study.id }), null);
+  assert.equal(restored.assign(a, { kind: 'building', id: study.id }), null);
   updateWorld(loaded, 0.1);
   assert.deepEqual(baby.position, a.position);
   advanceTo(baby.stageSince + survival.carriedSeconds + 0.01);
@@ -1447,7 +1545,7 @@ test('collectible, building, resource and wildlife artwork can be generated', ()
       }
     }
   }
-  assert.equal(assets.buildings.length, 13);
+  assert.equal(assets.buildings.length, 14);
   assert.equal(assets.resourceItems.length, 20);
   assert.equal(assets.animals.length, 10);
 });
@@ -2004,6 +2102,94 @@ test('nearby villagers trigger rabbit flight, deer alert then flight, snake warn
       assert.equal(animal.land.state, LandState.FLEE);
       assert.equal(animal.animation, key === 'rabbit' ? 'flee' : 'run');
     }
+  }
+});
+
+test('snake warnings, bite damage, and fatal risk scale with difficulty', () => {
+  for (const [difficulty, damage, warning] of [['easy', 12, 1.35], ['medium', 28, 0.95], ['hard', 40, 0.65]]) {
+    for (const health of [100, 20]) {
+      const world = createWorld(assets);
+      world.state.world.difficulty = difficulty;
+      startGameplay(world);
+      const [villager] = world.state.villagers;
+      const snake = world.state.wildlife.find(entity => entity.assetId === 'wildlife_snake');
+      world.state.villagers = [villager];
+      world.state.wildlife = [snake];
+      Object.assign(villager, { quirks: [], holdStillUntil: 10 });
+      for (const offset of neighbors) world.collision[villager.tile.y + offset.y][villager.tile.x + offset.x] = 1;
+      villager.needs.health = health;
+      snake.position = { x: villager.position.x + 4, y: villager.position.y };
+      updateWorld(world, 0.05);
+      assert.equal(snake.animation, 'warn');
+      runUntil(world, () => snake.land.state === LandState.STRIKE, 2);
+      assert.equal(snake.animation, 'strike');
+      assert.ok(world.state.time.seconds >= warning);
+      assert.equal(villager.needs.health, health, 'wind-up has no damage');
+      updateWorld(world, 0.11);
+      const expected = difficulty === 'easy' && health < 35 ? health : Math.max(difficulty === 'medium' ? 12 : 0, health - damage);
+      assert.equal(villager.needs.health, expected);
+      if (expected === 0) assert.equal(world.state.graves.at(-1).cause, 'snake bite');
+      else {
+        assert.equal(villager.reaction.icon, 'danger');
+        assert.ok(villager.snakeBiteProtection > world.state.time.seconds);
+        assert.ok(villager.needs.energy < 100);
+      }
+    }
+  }
+});
+
+test('picking up a villager during the strike animation avoids the bite', () => {
+  const world = createWorld(assets);
+  const game = startGameplay(world);
+  const [villager] = world.state.villagers;
+  const snake = world.state.wildlife.find(entity => entity.assetId === 'wildlife_snake');
+  world.state.villagers = [villager];
+  world.state.wildlife = [snake];
+  villager.holdStillUntil = villager.snakeAfter = 10;
+  snake.position = { ...villager.position };
+  runUntil(world, () => snake.land.state === LandState.STRIKE, 2);
+  game.pickUp(villager);
+  world.heldVillager = villager.id;
+  updateWorld(world, 0.2);
+  assert.equal(villager.needs.health, 100);
+});
+
+test('villagers interrupt a gathering job to escape and return once the danger is gone', () => {
+  const world = createWorld(assets);
+  const game = startGameplay(world);
+  const [villager] = world.state.villagers;
+  const snake = world.state.wildlife.find(entity => entity.assetId === 'wildlife_snake');
+  const bush = map.objects.find(object => object.type === 'berry_bush');
+  villager.quirks = [];
+  world.state.villagers = [villager];
+  world.state.wildlife = [];
+  assert.equal(game.assign(villager, { kind: 'object', id: bush.id }), null);
+  runUntil(world, () => villager.work?.phase === 'work');
+  snake.position = { ...villager.position };
+  world.state.wildlife = [snake];
+  runUntil(world, () => villager.snakeFlee, 1.5);
+  assert.equal(villager.animation, 'run');
+  assert.equal(villager.preferredJob.ref.id, bush.id);
+  assert.equal(villager.needs.health, 100);
+  world.state.wildlife = [];
+  runUntil(world, () => !villager.snakeFlee && villager.work?.phase === 'work', 8);
+  assert.equal(villager.work.ref.id, bush.id);
+});
+
+test('menu previews and offline catch-up cannot apply a snake bite', () => {
+  for (const update of [world => updateIslandPreview(world, 0.2), world => advanceOffline(world, 0, 200)]) {
+    const world = createWorld(assets);
+    startGameplay(world);
+    const [villager] = world.state.villagers;
+    const snake = world.state.wildlife.find(entity => entity.assetId === 'wildlife_snake');
+    world.state.villagers = [villager];
+    world.state.wildlife = [snake];
+    villager.holdStillUntil = villager.snakeAfter = 10;
+    snake.position = { ...villager.position };
+    updateWorld(world, 0.1);
+    runUntil(world, () => snake.land.state === LandState.STRIKE, 2);
+    update(world);
+    assert.equal(villager.needs.health, 100);
   }
 });
 

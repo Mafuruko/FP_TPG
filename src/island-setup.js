@@ -1,4 +1,5 @@
 import { BALANCE_CONFIG, createInitialAnimalEcology, difficultyScale } from './balance.js';
+import { initializeVillagerGenetics } from './villager-genetics.js';
 
 export const islandNameLimit = 36;
 export const villagerNameLimit = 24;
@@ -53,13 +54,17 @@ export function createStartingIsland(template, draft) {
   const scale = difficultyScale(difficulty);
   state.world.name = name;
   state.world.difficulty = difficulty;
-  state.resources.food = Math.max(28, Math.round(780 * scale));
+  state.resources.food = Math.max(28, Math.round(BALANCE_CONFIG.founderFood * scale));
   state.animalEcology = createInitialAnimalEcology(difficulty);
-  state.villagers = state.villagers.slice(0, 2).map((base, index) => ({
-    ...base,
-    name: cleanName(draft.villagers[index].name, villagerNameLimit),
-    sex: founderSexes[index],
-    appearance: { ...base.appearance, ...founderAppearance(draft.villagers[index]) },
-  }));
+  state.villagers = state.villagers.slice(0, 2).map(({ genetics: _genetics, ...base }, index) => {
+    const founder = {
+      ...base,
+      name: cleanName(draft.villagers[index].name, villagerNameLimit),
+      sex: founderSexes[index],
+      appearance: { ...base.appearance, ...founderAppearance(draft.villagers[index]) },
+    };
+    initializeVillagerGenetics(founder);
+    return founder;
+  });
   return state;
 }

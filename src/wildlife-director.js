@@ -187,7 +187,7 @@ export function createWildlifeDirector(world, hooks, options = {}) {
     const rule = config.species[asset.key];
     const wildOnly = state.wildlife.filter(entity => !entity.penId);
     const matching = wildOnly.filter(entity => entity.assetId === asset.id);
-    if (Object.hasOwn(BALANCE_CONFIG.animals.huntable, asset.key) && state.animalEcology?.wildPool) {
+    if (asset.key !== 'crab' && Object.hasOwn(BALANCE_CONFIG.animals.huntable, asset.key) && state.animalEcology?.wildPool) {
       const pool = state.animalEcology.wildPool[asset.key] ?? 0;
       if (pool <= 0 || matching.length >= pool) return false;
     }
@@ -609,7 +609,8 @@ export function createWildlifeDirector(world, hooks, options = {}) {
       if (ecology.unseen >= config.offscreenGrace) ecology.remove = true;
       const naturalExit = (actor.rule.kind === 'cover' && entity.land?.state === LandState.FLEE
         || actor.rule.kind === 'sand' && entity.land?.state === LandState.HIDE) && ecology.age > ecology.lifetime * 0.6;
-      if ((ecology.age >= ecology.lifetime || naturalExit) && !ecology.motion && !ecology.remove && clock >= (ecology.retryLeave || 0)) {
+      if ((ecology.age >= ecology.lifetime || naturalExit) && !ecology.motion && !ecology.remove
+        && entity.land?.state !== LandState.STRIKE && clock >= (ecology.retryLeave || 0)) {
         if (!leave(actor)) ecology.retryLeave = clock + 4;
       }
     }
@@ -631,7 +632,7 @@ export function createWildlifeDirector(world, hooks, options = {}) {
       const asset = ordered[(i + offset) % ordered.length];
       const freeCount = state.wildlife.filter(entity => !entity.penId && entity.assetId === asset.id).length;
       if (freeCount >= config.species[asset.key].cap) continue;
-      if (Object.hasOwn(BALANCE_CONFIG.animals.huntable, asset.key) && state.animalEcology?.wildPool
+      if (asset.key !== 'crab' && Object.hasOwn(BALANCE_CONFIG.animals.huntable, asset.key) && state.animalEcology?.wildPool
         && freeCount >= (state.animalEcology.wildPool[asset.key] ?? 0)) continue;
       if (addAnimal(asset, config.species[asset.key])) break;
     }

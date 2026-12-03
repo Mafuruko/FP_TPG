@@ -60,7 +60,9 @@ export function createStoryDirector(root, { world, view, icon, panTo, onAction, 
   }
 
   function resetBeatTiming(beat) {
+    voice?.stop();
     charProgress = instant() ? (beat.text?.length || 0) : 0;
+    if (charProgress) voice?.line(expression(beat));
     waitCheckAccum = typingBudget = punctuationHold = portraitTime = ambientReadTime = 0;
     lastPortrait = undefined;
   }
@@ -217,6 +219,7 @@ export function createStoryDirector(root, { world, view, icon, panTo, onAction, 
 
   function close(reason = 'skipped') {
     if (!active) return;
+    voice?.stop();
     const finished = active;
     const ambient = isAmbient();
     const choice = chosenResponse;
@@ -252,6 +255,7 @@ export function createStoryDirector(root, { world, view, icon, panTo, onAction, 
     if (!beat) return;
     const fullLen = (beat.text || '').length;
     if (!force && charProgress < fullLen) {
+      voice?.stop();
       charProgress = fullLen;
       punctuationHold = 0;
       updateCaptionText();
@@ -311,6 +315,7 @@ export function createStoryDirector(root, { world, view, icon, panTo, onAction, 
   }
 
   function reset() {
+    voice?.stop();
     queue.length = 0;
     active = null;
     view.storyActive = false;

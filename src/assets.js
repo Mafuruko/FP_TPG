@@ -1,5 +1,5 @@
 export function createAssets(studios) {
-  const { island, character, building, collectible, resource, wildlife, ui } = studios;
+  const { island, character, building, collectible, resource, wildlife, ui, events } = studios;
   const registry = new Map();
   function register(studio, definition, visual, aliases = []) {
     const asset = { ...definition, sourceFile: studio.sourceFile, svg: visual };
@@ -142,9 +142,10 @@ export function createAssets(studios) {
       id, { name: anim.n, frameCount: anim.f.length, fps: anim.fps, tool: anim.tool },
     ])),
     metadata: character.metadata,
-  }, ({ config, animation = 'idle', frame = 0, direction = 'front', shadow = true, rank = 0 } = {}) => {
+  }, ({ config, infant, animation = 'idle', frame = 0, direction = 'front', shadow = true, rank = 0 } = {}) => {
     const normalized = character.createCharacter(config);
-    return character.renderCharacterSVG(normalized, { an: animation, f: frame, dir: direction, s: 1, sh: Number(shadow), rank });
+    const newborn = infant && character.createCharacter({ ...infant, lifeStage: 'baby' });
+    return character.renderCharacterSVG(normalized, { an: animation, f: frame, dir: direction, s: 1, sh: Number(shadow), rank, infant: newborn });
   });
 
   const terrain = register(island, {
@@ -161,10 +162,20 @@ export function createAssets(studios) {
     uiAssets.push(register(ui, { id: `frame_${key}`, category: 'ui', width: frame.n, height: frame.n, metadata: frame }, () => frame.svg));
   }
 
+  const eventAssets = {};
+  for (const key of ['mystery_crate', 'survivor_raft', 'driftwood_pile', 'carved_stone', 'lightning', 'lightning_impact']) {
+    if (!events) break;
+    const metadata = events.meta(key);
+    const animations = Object.fromEntries(Object.entries(metadata.animations).map(([name, clip]) => [name, { ...clip, frameCount: clip.frames }]));
+    eventAssets[key] = register(events, {
+      id: `event_${key}`, name: metadata.name, ...metadata.sprite, anchor: metadata.anchor, animations, metadata,
+    }, ({ animation = Object.keys(animations)[0], frame = 0 } = {}) => events.sprite(key, animation, frame));
+  }
+
   return {
     registry, buildings, collectibles, collectibleRarities: collectible.RARITY_DEFINITIONS,
     resourceItems, resourceSources: resource.SRC, animals, villager, terrain, ui, uiAssets,
-    effects: island.effects, canopySvg: island.canopySvg, validation: island.validation,
+    effects: island.effects, eventAssets, canopySvg: island.canopySvg, validation: island.validation,
     generateVillager: character.generateRandomCharacter, characterAnimations: character.animsFor,
     characterFps: character.fps,
   };

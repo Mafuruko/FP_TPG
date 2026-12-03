@@ -1,5 +1,6 @@
 import { tileToWorld, walkable } from './geometry.js';
-import { createFarmPlots, landmarks, researchProjects } from './progression.js';
+import { createFarmPlots, landmarks } from './progression.js';
+import { applyTechnologyLevel, technologies } from './technology.js';
 import { initializeVillagerProgress, initializeVillagerQuirks, SKILL_CONFIG, villagerSkills } from './villagers.js';
 import { ensureStoryState, STORY_CONFIG } from './story.js';
 import { initializeSurvival, phaseDuration, survival } from './survival.js';
@@ -38,11 +39,11 @@ export const DEV_GROUPS = [
     id: 'resources',
     title: 'Resources & Economy',
     actions: [
-      { id: 'res-all', label: '+50 All', tip: 'Add 50 Food, Wood, Stone, and Knowledge' },
+      { id: 'res-all', label: '+50 All', tip: 'Add 50 Food, Wood, Stone, and Tech Points' },
       { id: 'res-food', label: '+25 Food', tip: 'Add 25 Food to village stores' },
       { id: 'res-wood', label: '+25 Wood', tip: 'Add 25 Wood to village stores' },
       { id: 'res-stone', label: '+25 Stone', tip: 'Add 25 Stone to village stores' },
-      { id: 'res-knowledge', label: '+25 Knowledge', tip: 'Add 25 Knowledge for research' },
+      { id: 'res-knowledge', label: '+25 Tech Points', tip: 'Add 25 Tech Points for research' },
       { id: 'res-regrow', label: 'Regrow All', tip: 'Refill all depleted berry bushes, trees, and rocks' },
     ],
   },
@@ -64,7 +65,7 @@ export const DEV_GROUPS = [
     id: 'progression',
     title: 'Landmarks, Buildings & Finds',
     actions: [
-      { id: 'prog-research', label: 'Unlock Research', tip: 'Unlock all 5 researchable abilities immediately' },
+      { id: 'prog-research', label: 'Unlock Research', tip: 'Raise all six technology branches to Level III' },
       { id: 'prog-next-landmark', label: 'Next Landmark', tip: 'Complete the next unfinished island landmark' },
       { id: 'prog-all-landmarks', label: 'All Landmarks', tip: 'Complete all 7 landmarks and award Island Restoration' },
       { id: 'prog-finish-builds', label: 'Finish Builds', tip: 'Instantly complete all active building sites' },
@@ -188,7 +189,7 @@ export function runDevAction(actionId, world, view, hooks = {}, config = DEV_CON
       return { ok: true, message: `Dev: Added +${config.resourceBurst} Stone.` };
     case 'res-knowledge':
       resources.add('knowledge', config.resourceBurst);
-      return { ok: true, message: `Dev: Added +${config.resourceBurst} Knowledge.` };
+      return { ok: true, message: `Dev: Added +${config.resourceBurst} Tech Points.` };
     case 'res-regrow': {
       let restored = 0;
       for (const object of map.objects) {
@@ -294,8 +295,8 @@ export function runDevAction(actionId, world, view, hooks = {}, config = DEV_CON
     }
 
     case 'prog-research':
-      for (const id of Object.keys(researchProjects)) state.abilities[id] = true;
-      return { ok: true, message: 'Dev: Unlocked all research abilities.' };
+      for (const id of Object.keys(technologies)) applyTechnologyLevel(state, id, 3);
+      return { ok: true, message: 'Dev: Unlocked all technology levels.' };
     case 'prog-next-landmark': {
       const nextId = Object.keys(landmarks).find(id => !state.worldFlags[id]);
       if (!nextId) return { ok: true, message: 'Dev: All 7 landmarks are already complete.' };

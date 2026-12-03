@@ -809,6 +809,18 @@ h2, h3, h4, p { margin: 0; }
 .research-tile-head b { display: block; overflow-wrap: break-word; }
 .research-tile-icon { display: inline-flex; flex-shrink: 0; margin-top: 1px; }
 .research-tile-foot { display: flex; justify-content: flex-end; margin-top: auto; padding-top: 2px; }
+.tech-levels { display: inline-flex; gap: 3px; margin-inline-start: auto; white-space: nowrap; }
+.tech-levels span { padding: 0 3px; border: 1px solid currentColor; opacity: 0.55; }
+.tech-levels .is-earned { background: #456638; color: #fff5d6; opacity: 1; }
+.tech-details summary { cursor: pointer; font-weight: 700; }
+.tech-details[open] summary { margin-block-end: 4px; }
+@media (prefers-reduced-motion: no-preference) {
+  .tech-celebrate .tech-levels .is-earned { animation: tech-unlock 0.7s ease-out; }
+}
+@keyframes tech-unlock {
+  0% { color: #402c17; background: #ffe099; }
+  100% { color: #fff5d6; background: #456638; }
+}
 .status-pill.is-done {
   display: inline-flex;
   align-items: center;
@@ -1404,7 +1416,8 @@ main[data-story="active"] .gu-paused { display: none; }
 }
 
 .food-forecast[data-status="low"] { color: #73441f; }
-.food-forecast[data-status="critical"] { color: #942a24; font-weight: 800; }
+.food-forecast:is([data-status="critical"], [data-status="starving"]) { color: #942a24; font-weight: 800; }
+.food-find { margin: 3px 5px 0; color: #405b2b; font-size: 0.75rem; font-weight: 700; }
 
 .villager-survival {
   margin: 6px 0;
@@ -1560,6 +1573,9 @@ main[data-story="active"] .gu-paused { display: none; }
 .is-docked .gu-ctr { display: flex; justify-content: center; min-width: 0; gap: 3px; padding: 3px 0; }
 .is-docked .gu-ctr > :is(svg, img) { flex: none; width: 14px; height: 14px; }
 .is-docked .gu-ctr span { min-width: 0; overflow-wrap: anywhere; font-size: 11px; }
+.gu-ctr.storage-full { background: #f4d49a; }
+.gu-ctr.storage-full small { color: #7a4424; }
+.is-docked .gu-ctr small { font-size: 0.8em; }
 .is-docked [data-widget="clock"] .gu-row { flex-wrap: wrap; gap: 4px; }
 .is-docked :is([data-widget="clock"], [data-widget="camera"]) .gu-btn { min-width: 31px; min-height: 30px; }
 .is-docked [data-widget="clock"] .gu-row svg { width: 16px; height: 16px; }

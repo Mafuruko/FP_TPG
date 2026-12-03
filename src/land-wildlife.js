@@ -1,8 +1,9 @@
 import { gaitPhase, groundContact, groundPosition, recordGroundTravel } from './ground.js';
 import { neighbors, worldToTile } from './geometry.js';
+import { difficultyConfig } from './balance.js';
 
 export const LandState = Object.freeze({
-  WANDER: 'WANDER', IDLE_ACTIVITY: 'IDLE_ACTIVITY', ALERT: 'ALERT', FLEE: 'FLEE', RECOVER: 'RECOVER', HIDE: 'HIDE',
+  WANDER: 'WANDER', IDLE_ACTIVITY: 'IDLE_ACTIVITY', ALERT: 'ALERT', STRIKE: 'STRIKE', FLEE: 'FLEE', RECOVER: 'RECOVER', HIDE: 'HIDE',
 });
 
 // Distances are in world pixels, except wanderRadius, which is measured in tiles.
@@ -64,7 +65,7 @@ function nearestVillager(world, entity, radius) {
     const span = distance(entity.position, target);
     if (span < range) {
       range = span;
-      nearest = { position: target, range };
+      nearest = { position: target, range, villager };
     }
   }
   return nearest;
@@ -140,13 +141,36 @@ function pulseTravel(land, profile, speed, dt) {
   return { distance: traveled * speed * motion, landed: from < motion && to >= motion, phase: land.pulse / motion };
 }
 
-function stepWildlife(world, entity, asset, canStand, advance, config, threat, dt) {
+function stepWildlife(world, entity, asset, canStand, advance, config, threat, dt, wildlifeHazards) {
   const { land, ground } = entity;
   const key = asset.key;
   const before = { ...entity.position };
   land.age += dt;
   ground.lift = 0;
   const now = world.state.time.seconds;
+  const snake = key === 'snake' && difficultyConfig(world.state).snake;
+  const canStrike = wildlifeHazards && snake && world.gameplay;
+  if (canStrike && land.state === LandState.ALERT && land.age >= snake.warningSeconds
+    && threat?.range <= snake.reach && threat.villager?.id === land.warnedVillager && now >= (land.biteAfter ?? 0)) {
+    face(entity, asset, threat.position.x - entity.position.x, threat.position.y - entity.position.y);
+    land.threat = { ...threat.position };
+    land.biteAfter = now + snake.rearmSeconds;
+    changeState(entity, LandState.STRIKE, 'strike');
+  }
+  if (land.state === LandState.STRIKE) {
+    const clip = asset.animations.strike;
+    const frame = Math.floor(land.age * clip.fps);
+    if (canStrike && land.frame === 0 && frame >= 1 && threat?.range <= snake.reach && threat.villager?.id === land.warnedVillager) {
+      world.gameplay.snakeBite(entity, threat.villager, snake);
+    }
+    recordGroundTravel(world, entity, before, dt);
+    if (frame < clip.frameCount) {
+      land.frame = frame;
+      return;
+    }
+    if (!initiateMove(world, entity, asset, config, canStand, { position: land.threat })) idle(entity, config);
+    return;
+  }
   const imminent = threat && !threat.indirect && threat.range < config.fleeRadius * 0.42;
   const canFlee = imminent || now >= (land.rearmAt ?? 0);
   const threatened = canFlee && threat && threat.range < config.fleeRadius;
@@ -161,7 +185,7 @@ function stepWildlife(world, entity, asset, canStand, advance, config, threat, d
   } else if (land.state !== LandState.FLEE && land.state !== LandState.RECOVER) {
     if (key === 'crab' && threat?.range < config.hideRadius) {
       hide(entity);
-    } else if (threatened && (key !== 'snake' || land.state === LandState.ALERT && land.age >= config.warnTime)) {
+    } else if (threatened && (!snake || land.state === LandState.ALERT && land.age >= (canStrike ? snake.warningSeconds : config.warnTime))) {
       if (!initiateMove(world, entity, asset, config, canStand, threat)) {
         if (key === 'crab') hide(entity);
         else if (land.state !== LandState.ALERT) idle(entity, config);
@@ -169,10 +193,15 @@ function stepWildlife(world, entity, asset, canStand, advance, config, threat, d
     } else if (threat && config.alert && land.state !== LandState.ALERT) {
       entity.route = [];
       changeState(entity, LandState.ALERT, config.alert);
+      if (snake) land.warnedVillager = threat.villager?.id;
     } else if (!threat && land.state === LandState.ALERT) idle(entity, config);
   }
 
   if (land.state === LandState.ALERT && threat) {
+    if (snake && land.warnedVillager !== threat.villager?.id) {
+      land.warnedVillager = threat.villager?.id;
+      land.age = 0;
+    }
     face(entity, asset, threat.position.x - entity.position.x, threat.position.y - entity.position.y);
   }
   if (land.state === LandState.IDLE_ACTIVITY && land.age >= land.until) {
@@ -219,7 +248,7 @@ function stepWildlife(world, entity, asset, canStand, advance, config, threat, d
     : Math.min(clip.frameCount - 1, Math.floor(land.age * clip.fps));
 }
 
-export function updateLandWildlife(world, entity, asset, canStand, advance, elapsed) {
+export function updateLandWildlife(world, entity, asset, canStand, advance, elapsed, wildlifeHazards) {
   initializeLandWildlife(entity, asset.key);
   const config = landWildlifeTuning[asset.key];
   const radius = config.alertRadius || config.fleeRadius;
@@ -232,6 +261,6 @@ export function updateLandWildlife(world, entity, asset, canStand, advance, elap
     const villager = nearestVillager(world, entity, radius);
     const threat = herd && (!villager || villager.range >= config.fleeRadius) ? { position: herd, range: 0, indirect: true }
       : villager || (wave ? { position: wave, range: config.fleeRadius * 0.9, indirect: true } : null);
-    stepWildlife(world, entity, asset, canStand, advance, config, threat, elapsed / steps);
+    stepWildlife(world, entity, asset, canStand, advance, config, threat, elapsed / steps, wildlifeHazards);
   }
 }

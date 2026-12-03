@@ -6,7 +6,7 @@ import { fishAnimations, initializeFish, updateFish, updateFishParticles } from 
 import { recordGroundTravel, resolveVillagerSpacing, updateGroundParticles, villagerGroundTuning } from './ground.js';
 import { initializeLandWildlife, landWildlifeTuning, updateLandWildlife } from './land-wildlife.js';
 import { findRoute, neighbors, sameTile, tileToWorld, walkable, worldToTile } from './geometry.js';
-import { buildingRequirement, economy, tileDistance } from './progression.js';
+import { buildingRequirement, campStorage, economy, isStorage, storageBonus, tileDistance } from './progression.js';
 import { villagerWorkTuning } from './villagers.js';
 import { sourceCapacity } from './survival.js';
 import { initializeTurtle, updateShoreRipples, updateTurtle } from './turtle.js';
@@ -41,9 +41,13 @@ export function createResourceManager(amounts, limits = {}) {
     }
     return value;
   }
+  const limit = key => limits[key] ?? Infinity;
+  const space = key => Math.max(0, limit(key) - amounts[key]);
   return {
     get: key => amounts[key],
-    add: (key, amount) => valid(key, amount) ? set(key, Math.min(limits[key] ?? Infinity, amounts[key] + amount)) : undefined,
+    limit, space,
+    setLimits(next) { limits = next; },
+    add: (key, amount) => valid(key, amount) ? set(key, amounts[key] + Math.min(space(key), amount)) : undefined,
     remove: (key, amount) => valid(key, amount) && amount <= amounts[key] ? set(key, amounts[key] - amount) : undefined,
     canAfford: costs => Object.entries(costs).every(([key, value]) => valid(key, value) && amounts[key] >= value),
     subscribe(listener) {
@@ -51,6 +55,15 @@ export function createResourceManager(amounts, limits = {}) {
       return () => listeners.delete(listener);
     },
   };
+}
+
+export function syncStorageLimits(world) {
+  const limits = { ...campStorage };
+  for (const site of world.state.buildings) {
+    if (!isStorage(site)) continue;
+    for (const [key, value] of Object.entries(storageBonus(world.assets, site.type))) limits[key] += value;
+  }
+  world.resources.setLimits(limits);
 }
 
 export function habitatMatches(map, animal, tile, habitat, collision = map.collisionGrid) {
@@ -161,7 +174,7 @@ export function createWorld(assets) {
     settings: { musicVolume: 100 },
   };
   const world = {
-    assets, map, state, resources: createResourceManager(state.resources), collision: map.collisionGrid.map(row => row.slice()),
+    assets, map, state, resources: createResourceManager(state.resources, campStorage), collision: map.collisionGrid.map(row => row.slice()),
     climate: createClimate(state),
     habitatTiles: wildlife.habitatTiles,
     respawnSites: pickDedicatedRespawnIds(map),
@@ -275,7 +288,7 @@ function advanceEntity(entity, distance, size, onDirection, canStep) {
   }
 }
 
-function updateWildlife(world, time) {
+function updateWildlife(world, time, wildlifeHazards) {
   updateFishParticles(world, time);
   updateShoreRipples(world, time);
   world.wildlifeDirector?.update(time);
@@ -318,7 +331,7 @@ function updateWildlife(world, time) {
       continue;
     }
     if (landWildlifeTuning[asset.key]) {
-      updateLandWildlife(world, entity, asset, tile => habitatAllows(world.map, asset, tile, world.collision), advanceEntity, time);
+      updateLandWildlife(world, entity, asset, tile => habitatAllows(world.map, asset, tile, world.collision), advanceEntity, time, wildlifeHazards);
       continue;
     }
     if (asset.key === 'turtle') {
@@ -327,7 +340,7 @@ function updateWildlife(world, time) {
   }
 }
 
-export function updateWorld(world, delta) {
+export function updateWorld(world, delta, { online = true } = {}) {
   const { time, villagers } = world.state;
   const elapsed = delta * time.speed;
   if (time.paused || elapsed <= 0) return;
@@ -345,7 +358,7 @@ export function updateWorld(world, delta) {
     if (villager.route.length) world.gameplay?.prepareMovement(villager);
     if (villager.route.length) {
       const carrying = villager.work?.phase === 'deliver';
-      villager.animation = villager.lifeStage === 'baby' ? 'crawl' : carrying ? 'carry' : villager.snakeFlee ? 'run' : 'walk';
+      villager.animation = villager.lifeStage === 'baby' ? 'crawl' : villager.snakeFlee ? 'run' : carrying ? 'carry' : 'walk';
       const championMult = villager.special?.champion ? STORY_CONFIG.championSpeedMultiplier : 1;
       const logisticsMult = world.state.abilities?.master_logistics ? 1.25 : 1;
       const onPath = world.state.paths?.some(p => p.x === villager.tile.x && p.y === villager.tile.y);
@@ -363,15 +376,15 @@ export function updateWorld(world, delta) {
     recordGroundTravel(world, villager, before, elapsed);
   }
   resolveVillagerSpacing(world, elapsed);
-  world.gameplay?.advance(elapsed);
-  updateWildlife(world, elapsed);
+  world.gameplay?.advance(elapsed, { online });
+  updateWildlife(world, elapsed, online);
 }
 
 export function updateIslandPreview(world, elapsed) {
   if (elapsed <= 0) return;
   world.climate.advance(elapsed);
   updateGroundParticles(world, elapsed);
-  updateWildlife(world, elapsed);
+  updateWildlife(world, elapsed, false);
 }
 
 const placementCache = new WeakMap();

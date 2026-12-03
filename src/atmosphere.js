@@ -15,9 +15,9 @@ export const ATMOSPHERE_CONFIG = {
   cloudCount: 19,
   clearCloudCount: 6,
   cloudZoomRange: [0.74, 1.16],
-  rainDropCount: 165,
-  rainSplashCount: 35,
-  rainSpeed: 365,
+  rainDropCount: 230,
+  rainSplashCount: 95,
+  rainSpeed: 315,
   debrisCount: 24,
   lightningIntensity: 0.085,
   reducedMotion: false,
@@ -241,33 +241,34 @@ export function drawRain(context, width, height, seconds, scale, atmosphere, con
   if (strength < 0.005 || width <= 0 || height <= 0) return;
   const time = config.reducedMotion ? 0 : seconds;
   const pixel = Math.max(1, Math.round(scale));
-  const density = config.rainDropCount * strength * (config.reducedMotion ? 0.45 : 1);
-  const pad = 22 * scale;
+  const area = width * height / (scale * scale);
+  const density = config.rainDropCount * clamp01(strength) * Math.min(1.65, Math.max(0.4, area / 700000))
+    * (config.reducedMotion ? 0.4 : 1);
+  const pad = 26 * scale;
   const spanW = width + 2 * pad;
   const spanH = height + 2 * pad;
-  const wind = atmosphere.wind + atmosphere.gust * 0.28;
-  const drift = -time * 42 - 22 * Math.sin(time * 0.34);
-  const speed = config.rainSpeed * time;
+  const wind = clamp01(atmosphere.wind + atmosphere.gust * 0.18);
+  const drift = -time * 49 - 18 * Math.sin(time * 0.46);
   context.save();
   context.setTransform(1, 0, 0, 1, 0, 0);
-  context.fillStyle = '#c8e3ef';
   for (let i = 0; i < Math.ceil(density); i++) {
-    rainSeeds[i] ??= [hash(i * 5 + 1), hash(i * 5 + 2), 0.8 + hash(i * 5 + 3) * 0.45];
-    const [sx, sy, rate] = rainSeeds[i];
-    const x = Math.round(wrap(sx * spanW + drift * scale * rate, spanW) - pad);
-    const y = Math.round(wrap(sy * spanH + speed * scale * rate, spanH) - pad);
-    const length = Math.max(4, Math.round((6 + rate * 4) * scale));
-    context.globalAlpha = Math.min(1, density - i) * (0.24 + strength * 0.22) * rate;
-    let start = 0;
-    let lastSlant = 0;
-    for (let row = pixel; row < length; row += pixel) {
-      const slant = Math.round((row / pixel) * wind * 0.38) * pixel;
-      if (slant === lastSlant) continue;
-      context.fillRect(x - lastSlant, y + start, pixel, row - start);
-      lastSlant = slant;
-      start = row;
+    rainSeeds[i] ??= [hash(i * 5 + 1), hash(i * 5 + 2), hash(i * 5 + 3)];
+    const [sx, sy, depth] = rainSeeds[i];
+    const rate = 0.55 + depth * 0.85;
+    const x = Math.round((wrap(sx * spanW + drift * scale * rate, spanW) - pad) / pixel) * pixel;
+    const y = Math.round((wrap(sy * spanH + config.rainSpeed * time * scale * rate, spanH) - pad) / pixel) * pixel;
+    const length = Math.round(3 + depth * (4 + strength * 8));
+    const alpha = Math.min(1, density - i) * (0.10 + depth * 0.28 + strength * depth * 0.15);
+    const tilt = (0.12 + wind * 0.28) * (0.7 + depth * 0.3);
+    context.fillStyle = '#9db9cb';
+    context.globalAlpha = alpha * 0.7;
+    for (let row = 0; row < length; row++) {
+      if (row === length - 2) {
+        context.fillStyle = '#d6e8ec';
+        context.globalAlpha = alpha;
+      }
+      context.fillRect(x - Math.round(row * tilt) * pixel, y + row * pixel, pixel, pixel);
     }
-    context.fillRect(x - lastSlant, y + start, pixel, length - start);
   }
   context.restore();
 }
@@ -303,11 +304,18 @@ export function drawWeatherParticles(context, map, bounds, atmosphere, seconds, 
       const strength = clamp01((atmosphere.rain - seed * 0.92) * 6);
       if (age >= 0.42 || !strength) return;
       context.globalAlpha = (1 - age / 0.42) * strength * (water ? 0.65 : 0.48);
-      context.fillStyle = water ? '#c7e6ee' : '#b8c2b6';
+      context.fillStyle = water ? '#b9e2ed' : '#d5dad1';
       const spread = 1 + Math.floor(age * (water ? 10 : 5));
-      context.fillRect(x - spread, y, water ? 2 : 1, 1);
-      context.fillRect(x + spread, y, water ? 2 : 1, 1);
-      if (age < 0.16) context.fillRect(x, y - 2, 1, 1);
+      if (water) {
+        context.fillRect(x - spread + 1, y - 1, spread * 2 - 1, 1);
+        context.fillRect(x - spread, y, 1, 1);
+        context.fillRect(x + spread, y, 1, 1);
+        context.fillRect(x - spread + 1, y + 1, spread * 2 - 1, 1);
+      } else {
+        context.fillRect(x - spread, y, 1, 1);
+        context.fillRect(x + spread, y, 1, 1);
+        if (age < 0.16) context.fillRect(x, y - 2, 1, 1);
+      }
     });
   }
   if (wind > 0.14) {

@@ -11,7 +11,6 @@ const minimum = name => name === 'sfx' || name === 'voice' ? 0 : 1;
 function percent(name, value) {
   return Math.max(minimum(name), Math.min(100, Math.round(value)));
 }
-
 function readRecord(storage, name) {
   try { return JSON.parse(storage?.getItem(name) ?? 'null'); }
   catch { return null; }
@@ -73,39 +72,4 @@ export function bindPreferences(root, apply) {
       apply(name, Number(input.value));
     }
   });
-}
-
-export function createMenuSounds(settings) {
-  const tones = {
-    button: [390, 280, 0.055], test: [520, 690, 0.055],
-    'command-pickup': [310, 480, 0.035], 'command-land': [330, 225, 0.044],
-    'command-send': [390, 510, 0.028], 'command-invalid': [240, 180, 0.025],
-  };
-  let context;
-  let last = -Infinity;
-  return (sound = 'button') => {
-    const volume = settings.master * settings.sfx / 10000;
-    const AudioContext = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContext || !volume) return;
-    try {
-      context ??= new AudioContext();
-      if (context.state === 'closed') return;
-      if (context.state !== 'running') context.resume().catch(() => {});
-      const at = context.currentTime;
-      if (at - last < 0.065) return;
-      last = at;
-      const tone = context.createOscillator();
-      const gain = context.createGain();
-      const [start, end, strength] = tones[sound] || tones.button;
-      tone.type = 'sine';
-      tone.frequency.setValueAtTime(start, at);
-      tone.frequency.exponentialRampToValueAtTime(end, at + 0.075);
-      gain.gain.setValueAtTime(0.001, at);
-      gain.gain.linearRampToValueAtTime(strength * volume + 0.001, at + 0.012);
-      gain.gain.exponentialRampToValueAtTime(0.001, at + 0.105);
-      tone.connect(gain).connect(context.destination);
-      tone.start(at);
-      tone.stop(at + 0.11);
-    } catch { /* Button and settings actions remain available without Web Audio. */ }
-  };
 }

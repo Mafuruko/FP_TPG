@@ -270,7 +270,7 @@ export function createMainMenu(root, { saves, preferences, fullscreenSupported, 
       blank.reportValidity();
       return;
     }
-    sound();
+    sound('ui/start_island');
     if (!enter(setup.slot, setup.draft, setup.overwrite)) {
       root.querySelector('.island-menu-error').textContent = 'This island could not be saved. Check that the slot is available and try again.';
     }
@@ -296,8 +296,9 @@ export function createMainMenu(root, { saves, preferences, fullscreenSupported, 
     }
     const control = event.target.closest('button[data-menu]');
     if (!control || root.inert || control.disabled) return;
-    sound();
     const action = control.dataset.menu;
+    sound(({ cancel: 'ui/cancel', back: 'ui/button_back', continue: 'ui/start_island',
+      load: 'ui/start_island', confirm: 'ui/confirm', settings: 'ui/panel_open', islands: 'ui/panel_open' })[action]);
     const id = Number(control.dataset.slot);
     message = '';
     switch (action) {

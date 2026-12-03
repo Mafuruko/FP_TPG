@@ -67,7 +67,7 @@ const intro = [
   ['proud', 'Guide the two survivors. A village has to start somewhere. This one starts with supper.'],
 ];
 
-export function buildAuronSequence(id, { food, wood, camp, village } = {}) {
+export function buildAuronSequence(id, { food, wood, stone, camp, hut, village } = {}) {
   switch (id) {
     case 'intro_arrival': return {
       id, mode: 'story', pauseWorld: true, followUp: 'tutorial_food', followOnSkip: true,
@@ -88,9 +88,14 @@ export function buildAuronSequence(id, { food, wood, camp, village } = {}) {
     case 'tutorial_resources': return {
       id, mode: 'guide',
       beats: [{
-        title: 'Wood for the Fire', expression: 'thinking', icon: 'work',
-        text: 'Now send an adult to chop wood. Bring four logs to the stone fire ring. A warm supper beats a cold one.',
+        title: 'Build a Research Hut', expression: 'thinking', icon: 'work',
+        text: 'Chop 10 Wood and mine 5 Stone for the Research Hut. It should be your first building.',
         focus: wood || camp, beaconLabel: 'Chop Wood', dragFrom: 'adult',
+      }, {
+        title: 'A Place to Study', expression: 'happy', icon: 'research',
+        text: 'Place the Research Hut from Buildings. Drop an adult on the foundation to build it, then send them back to study.',
+        focus: stone || village, beaconLabel: 'Gather Stone for the Hut',
+        action: { type: 'open-menu', arg: 'buildings', label: 'Buildings' },
       }],
     };
     case 'tutorial_shelter': return {
@@ -107,8 +112,8 @@ export function buildAuronSequence(id, { food, wood, camp, village } = {}) {
         { title: 'Keep an Eye on Them', expression: 'worried', icon: 'health',
           text: 'With only two people, each one matters. Check their needs and keep food at camp so they can eat and rest.' },
         { title: 'A Little Curiosity', expression: 'thinking', icon: 'research',
-          text: 'Send an adult to study at the lit campfire. They’ll earn Knowledge you can spend on new skills.',
-          focus: camp, beaconLabel: 'Study at the Fire', action: { type: 'open-menu', arg: 'research', label: 'Research' } },
+          text: 'Send an adult to study in the Research Hut. They’ll earn Tech Points to develop the village.',
+          focus: hut, beaconLabel: 'Study at the Research Hut', action: { type: 'open-menu', arg: 'research', label: 'Research' } },
       ],
     };
     case 'tutorial_low_food': return {

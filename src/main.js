@@ -5,8 +5,10 @@ import * as collectible from '../studio/collectible.js';
 import * as resource from '../studio/resource.js';
 import * as wildlife from '../studio/wildlife.js';
 import * as studioUI from '../studio/ui.js';
+import * as events from '../studio/events.js';
 import { createAssets } from './assets.js';
 import { screenToWorld, tileToWorld, worldToScreen, worldToTile } from './geometry.js';
+import { foodSourceInfo } from './food-economy.js';
 import { clampZoom, createCameraController } from './camera-controls.js';
 import { createRenderer, svgUrl } from './render.js';
 import { createUI } from './ui.js';
@@ -18,28 +20,57 @@ import { advanceOffline, createIslandSaves, loadUnlocks, restoreVillage, saveUnl
 import { runDevAction } from './dev-tools.js';
 import { createMainMenu } from './main-menu.js';
 import { createIslandDraft, createStartingIsland } from './island-setup.js';
-import { createMenuSounds, loadPreferences, storePreferences } from './preferences.js';
+import { loadPreferences, storePreferences } from './preferences.js';
 import { lerp, smooth } from './climate.js';
 import { buildEventSequence, ensureStoryState, getActiveChapter, STORY_CONFIG } from './story.js';
 import { createAuronCheckIns } from './auron-dialogue.js';
 import { createStoryDirector } from './story-ui.js';
 import { createDialogueVoice } from './dialogue-voice.js';
+import { createSoundEffects } from './sound-effects.js';
+import { createIslandSoundscape } from './island-soundscape.js';
 import { GuardianArt } from './guardian-art.js';
 
-const assets = createAssets({ island, character, building, collectible, resource, wildlife, ui: studioUI });
+const assets = createAssets({ island, character, building, collectible, resource, wildlife, events, ui: studioUI });
 const world = createWorld(assets);
 let storage;
 try { storage = window.localStorage; } catch { /* Continue without persistence. */ }
 const pristine = structuredClone(world.state);
 const saves = createIslandSaves(storage, world);
 const settings = loadPreferences(storage);
-const voice = createDialogueVoice(settings);
+const mixer = createSoundEffects(settings);
+const soundscape = createIslandSoundscape(world, mixer);
+const voice = createDialogueVoice(mixer, settings);
 const auronCheckIns = createAuronCheckIns();
-for (const event of ['pointerdown', 'keydown']) {
-  window.addEventListener(event, input => { if (input.isTrusted) voice.unlock(); }, { capture: true });
+for (const event of ['pointerdown', 'keydown', 'click']) {
+  window.addEventListener(event, input => {
+    if (input.isTrusted && !mixer.enabled) void mixer.unlock();
+  }, { capture: true });
 }
 let unlocks = loadUnlocks(storage);
-const sound = createMenuSounds(settings);
+const soundNames = {
+  button: 'ui/button_click', test: 'ui/notification', 'command-pickup': 'movement/villager_pick_up',
+  'command-land': 'movement/villager_land', 'command-send': 'movement/villager_send', 'command-invalid': 'ui/invalid_action',
+};
+const interfaceSounds = {
+  'resume': 'ui/resume', 'save-now': 'ui/save', 'coltab': 'ui/tab_switch', 'ach-tab': 'ui/tab_switch',
+  'open': 'ui/panel_open', 'open-guide': 'ui/panel_open', 'open-research-build': 'ui/panel_open',
+  'close-panel': 'ui/panel_close', 'back-panel': 'ui/button_back',
+};
+const sound = (effect = 'button') => mixer.play(soundNames[effect] || effect, {
+  bus: 'ui', variants: effect === 'button' ? 3 : 1, gain: 0.75, cooldown: 0.075,
+});
+world.onSound = (name, position) => {
+  if (view.mode === 'playing' && !document.hidden) mixer.play(name, { position, cooldown: 0.18 });
+};
+document.addEventListener('click', event => {
+  if (!event.isTrusted || view.mode !== 'playing') return;
+  const control = event.target.closest('button, summary');
+  if (!control || control.disabled || control.getAttribute('aria-disabled') === 'true') return;
+  const { act, arg, story } = control.dataset;
+  if (act === 'speed') sound(Number(arg) === 0 ? 'ui/pause' : 'ui/time_speed');
+  else if (story === 'skip') sound('ui/panel_close');
+  else sound(interfaceSounds[act] || interfaceSounds[control.id]);
+}, { capture: true });
 const fullscreenSupported = document.fullscreenEnabled && Boolean(document.documentElement.requestFullscreen);
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 let gameplay;
@@ -174,6 +205,26 @@ function triggerStory(eventId, payload = {}) {
   return storyDirector.play(sequence);
 }
 
+function openIslandEncounter(id, villagerId) {
+  if (storyDirector.isBlocking()) return;
+  const encounter = world.state.islandEvents.encounter;
+  if (encounter?.id === id && ['debris', 'surge', 'discovery'].includes(encounter.key) && !villagerId) {
+    ui.notify('Send a villager to investigate this shoreline find.');
+    return;
+  }
+  const investigator = world.state.villagers.find(member => member.id === villagerId);
+  const meeting = gameplay.islandEvents.inspect(id, investigator);
+  if (!meeting) return;
+  const choices = meeting.choices.map(([choice, label]) => choice === 'careful' ? { id: choice, label, next: 1 }
+    : { id: choice, label, onChoose: () => {
+      const result = gameplay.islandEvents.resolve(id, choice, villagerId);
+      if (result) saveActive();
+    } });
+  const beats = [{ title: meeting.title, text: meeting.body, choices }];
+  if (meeting.clue) beats.push({ title: 'A Closer Look', text: meeting.clue, choices: choices.filter(choice => choice.id !== 'careful') });
+  storyDirector.play({ id, mode: 'choice', title: meeting.title, beats });
+}
+
 function wipeAllAndRestart({ enterFresh = false } = {}) {
   wipeAllGameData(storage);
   Object.assign(settings, loadPreferences(storage));
@@ -201,6 +252,7 @@ const ui = createUI(world, view, {
   save: () => saveActive(),
   lastSave: () => saves.read(activeSlot)?.savedAt,
   focusVillager: () => { if (selectedVillager()) panToTarget(selectedVillager().position, Math.max(camera.zoom, 2.6), selectedVillager().name, 'gold'); },
+  openIslandEncounter,
 });
 document.fonts?.addEventListener('loadingdone', () => ui.hudWindows.clampAll(true));
 const storyDirector = createStoryDirector(storyRoot, {
@@ -273,6 +325,39 @@ function updateFindPresentation() {
 
 function handleGameplayEvent(ev) {
   if (view.mode !== 'playing') return;
+  if (ev.type === 'island_encounter') {
+    openIslandEncounter(ev.id, ev.villagerId);
+    return;
+  }
+  if (ev.type === 'island_event_update') ui.refreshProfile();
+  if (ev.type === 'research_output') {
+    ui.researchProduced(ev.amount, ev.villager.name);
+    return;
+  }
+  if (ev.type === 'food_bonus') {
+    ui.foodFound(ev.amount, ev.kind);
+    return;
+  }
+  const eventSound = {
+    achievement: 'village/achievement', building: 'jobs/build_complete', research: 'jobs/research_learned',
+    birth: 'village/newborn', pregnancy: 'village/pregnancy', settler: 'village/settler_arrival',
+    major_illness: 'village/illness_warning', low_food: 'village/food_shortage', life_stage: 'village/child_grows',
+  }[ev.type];
+  const landmarkSound = ev.type === 'landmark' && {
+    light_campfire: 'campfire_light', unblock_spring: 'spring_restored', restore_garden: 'garden_restored',
+    repair_bridge: 'bridge_restored', light_cave: 'cave_reveal', open_waterfall_passage: 'waterfall_passage',
+    restore_monument: 'monument_restored',
+  }[ev.puzzleId];
+  if (landmarkSound) sound('village/' + landmarkSound);
+  else if (eventSound) sound(eventSound);
+  if (ev.type === 'collectible') {
+    const find = assets.collectibles.find(item => item.id === ev.assetId);
+    const category = { seashell: 'shell', mineral: 'mineral', artifact: 'artifact', butterfly: 'butterfly' }[find?.category];
+    if (category) sound('village/collect_' + category);
+    if (ev.firstEver && ['common', 'uncommon', 'rare', 'legendary'].includes(find?.rarity)) {
+      mixer.play('village/rarity_' + find.rarity, { bus: 'ui', gain: 0.29 });
+    }
+  }
   const story = ensureStoryState(world.state);
   if (ev.type === 'illness' && ev.tutorialSafe && !story.seenEvents.first_illness) {
     story.seenEvents.first_illness = true;
@@ -297,7 +382,7 @@ function handleGameplayEvent(ev) {
       story.seenEvents[key] = true;
       triggerStory('landmark_reveal', ev);
     }
-  } else if (ev.type === 'research') {
+  } else if (ev.type === 'research' && ['heal', 'farm', 'fish', 'advanced_construction', 'ancient_knowledge'].includes(ev.abilityId)) {
     const key = `research_${ev.abilityId}`;
     if (!story.seenEvents[key]) {
       story.seenEvents[key] = true;
@@ -318,7 +403,6 @@ function handleGameplayEvent(ev) {
       pendingFirstFind = ev;
     }
   } else if (ev.type === 'achievement') {
-    sound('test');
     if (ev.achievement?.id === 'challenge_flawless_century') {
       unlocks.devMode = true;
       saveUnlocks(storage, unlocks);
@@ -355,6 +439,7 @@ function saveActive(now = Date.now()) {
 }
 
 function replaceIsland(save) {
+  soundscape.reset();
   pendingFindFocus = pendingFirstFind = null;
   pendingAuronMilestones.clear();
   view.selectedVillager = view.selectedObject = view.placementType = view.placement = view.storyBeacon = null;
@@ -468,6 +553,12 @@ function advanceEntry(dt) {
   const story = ensureStoryState(world.state);
   if ((fresh || !story.seenEvents.intro_arrival) && !world.state.worldFlags.light_campfire) {
     triggerStory('intro_arrival');
+  } else if (world.state.islandEvents?.encounter) {
+    ui.notify('A shoreline encounter is waiting.', { encounterId: world.state.islandEvents.encounter.id });
+  } else if (world.state.islandEvents?.decision) {
+    ui.notify('A village decision is waiting.', { choiceId: world.state.islandEvents.decision.id });
+  } else if (world.state.islandEvents?.storm?.phase === 'warning') {
+    ui.notify('A storm is approaching. Send villagers to shelter.');
   } else if (offline >= 10) {
     ui.notify('Your villagers continued their routines while you were away.');
   }
@@ -499,6 +590,8 @@ function applyPreference(name, value) {
   settings[name] = value;
   storePreferences(storage, settings);
   if (name === 'master' || name === 'music') ui.syncVolume();
+  mixer.refreshVolume();
+  if (name === 'voiceMute' && value) voice.stop();
   if (name === 'sfx') sound('test');
   if (name === 'fullscreen') setFullscreen(value);
 }
@@ -517,16 +610,24 @@ document.addEventListener('click', restoreFullscreen, true);
 setInterval(() => { if (!document.hidden && hiddenAt === null) saveActive(); }, 5000);
 window.addEventListener('pagehide', () => { if (hiddenAt === null) saveActive(); });
 document.addEventListener('visibilitychange', () => {
-  if (view.mode !== 'playing') return;
+  if (document.hidden) mixer.setHidden(true);
+  if (view.mode !== 'playing') {
+    if (!document.hidden) mixer.setHidden(false);
+    return;
+  }
   if (document.hidden) {
     cameraController.clearPanKeys();
     cancelCanvasGesture();
     hiddenAt = Date.now();
     saveActive(hiddenAt);
-  } else if (hiddenAt !== null) {
-    if (!storyDirector.isBlocking()) advanceOffline(world, hiddenAt);
-    hiddenAt = null;
-    saveActive();
+  } else {
+    if (hiddenAt !== null) {
+      if (!storyDirector.isBlocking()) advanceOffline(world, hiddenAt);
+      hiddenAt = null;
+      saveActive();
+    }
+    soundscape.reset();
+    mixer.setHidden(false);
   }
 });
 
@@ -553,7 +654,7 @@ function command(position, sendToVillager = false) {
     return;
   }
   if (hit?.hit === 'building' && (!villager || hit.entity.state === 'completed'
-    && ['farm_building', 'school', 'collection_hut', 'healing_hut', 'crafting_hut', 'food_storage', 'animal_pen'].includes(hit.entity.type))) {
+    && ['research_hut', 'farm_building', 'school', 'collection_hut', 'healing_hut', 'crafting_hut', 'food_storage', 'supply_storage', 'animal_pen'].includes(hit.entity.type))) {
     ui.showBuilding(hit.entity.id);
     return;
   }
@@ -566,8 +667,14 @@ function command(position, sendToVillager = false) {
       const puzzle = landmarks[hit.entity.puzzleId];
       if (puzzle) ui.notify(puzzle.hint);
       else if (hit.hit === 'grave') ui.showMemorial(hit.entity.id);
-      else if (hit.hit === 'wildlife') ui.notify('Select or drop a villager onto wild animals to hunt (requires Hunting), or shelter them in an Animal Pen.');
+      else if (hit.hit === 'wildlife') ui.notify(hit.entity.assetId === 'wildlife_crab' ? 'Crabs are sometimes caught while fishing on the coast.'
+        : 'Select or drop a villager onto wild animals to hunt (requires Hunting), or shelter them in an Animal Pen.');
       else if (hit.hit === 'collectible') ui.notify('Drop a villager on this find to collect it.');
+      else if (hit.hit === 'encounter') openIslandEncounter(hit.entity.id);
+      else if (hit.hit === 'object') {
+        const details = foodSourceInfo(world, hit.entity);
+        if (details) ui.notify(details);
+      }
       return;
     }
     const ref = dropRef(hit);
@@ -940,9 +1047,14 @@ function frame(now) {
     storyDirector.update(dt);
   }
   syncRenderCamera();
+  const listener = { ...renderCamera, width: canvas.clientWidth, height: canvas.clientHeight };
+  mixer.setListener(listener);
   wildlifeDirector.setView(cameraWorldRect(renderCamera, canvas.clientWidth, canvas.clientHeight));
   if (view.mode === 'menu') updateIslandPreview(world, dt);
   else if (view.mode === 'playing' && !storyDirector.isBlocking()) updateWorld(world, dt);
+  soundscape.update(listener,
+    { mode: view.mode, paused: world.state.time.paused || storyDirector.isBlocking(), speaking: voice.speaking });
+  ui.duckMusic(dt, voice.speaking);
   if (view.mode === 'playing') {
     updateFindPresentation();
     if (!world.state.time.paused && !storyDirector.isActive() && gameplayPanel.hidden

@@ -1,4 +1,5 @@
 import { CLOCK_CONFIG } from './climate.js';
+import { computeSeasonState } from './balance.js';
 
 const day = CLOCK_CONFIG.dayLengthSeconds;
 
@@ -6,7 +7,7 @@ export const survival = {
   mealInterval: 12, mealValue: 25, mealAt: 70, hungerUse: { baby: 9, child: 13, adult: 17, elder: 15 },
   pregnancyFood: 3, nursingFood: 2, lowReserve: 0.8, criticalReserve: 0.30, familyReserve: 1.25,
   starvationAt: 20, starvationGrace: 24, starvationDamage: 9,
-  berryCapacity: 14, berryRegrowSeconds: 105, berryRegrowAmount: 4, otherFoodRegrowSeconds: 80,
+  berryCapacity: 14,
   treatmentSeconds: 7.5, treatmentHealthFraction: 0.35, treatmentReliefFraction: 0.60,
   recoverySeconds: 32, immunitySeconds: 0.75 * day, illnessCadence: 2 * day,
   rainyIllnessCadence: 1.25 * day, seriousAt: 45, criticalAt: 75,
@@ -26,7 +27,13 @@ export const survival = {
 
 export function dailyFood(state) {
   const total = state.villagers.reduce((use, villager) => use + foodUse(villager), 0);
-  return foodPerDay(total);
+  return foodPerDay(total) * foodDemandMultiplier(state);
+}
+
+export function foodDemandMultiplier(state) {
+  const day = state.time?.day ?? 1;
+  const season = state.season?.day === day ? state.season : computeSeasonState(day);
+  return season.eventId === 'dry_season' ? (state.abilities?.crop_protection ? 1.05 : season.event.hungerMultiplier) : 1;
 }
 
 export const foodPerDay = hunger => hunger * day / survival.mealInterval / survival.mealValue;
@@ -43,8 +50,11 @@ export function sourceCapacity(object) {
 export function foodSecurity(state) {
   const daily = dailyFood(state);
   const reserve = daily ? state.resources.food / daily : Infinity;
-  return { daily, reserve, status: reserve <= survival.criticalReserve ? 'critical' : reserve <= survival.lowReserve ? 'low' : 'steady' };
+  const starving = state.resources.food <= 0 && state.villagers.some(villager => villager.needs.hunger <= survival.starvationAt);
+  return { daily, reserve, status: starving ? 'starving' : reserve <= survival.criticalReserve ? 'critical' : reserve <= survival.lowReserve ? 'low' : 'steady' };
 }
+
+export const foodIsUrgent = status => status === 'critical' || status === 'starving';
 
 export function illnessSeverity(villager) {
   if (!villager.illness) return null;

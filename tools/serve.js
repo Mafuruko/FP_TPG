@@ -2,9 +2,10 @@ import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { readStudioModules } from './studios.js';
+import { soundAssetPath } from './sound-assets.js';
 
 const root = new URL('../', import.meta.url);
-const types = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', mp3: 'audio/mpeg' };
+const types = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', mp3: 'audio/mpeg', wav: 'audio/wav' };
 const port = Number(process.env.ISLAND_PORT || process.env.PORT || 8080);
 const host = process.env.ISLAND_HOST || (process.env.PORT ? '0.0.0.0' : '127.0.0.1');
 let studioRead;
@@ -38,7 +39,7 @@ createServer(async (request, response) => {
     }
 
     const file = path === '/' ? 'index.html' : path.slice(1);
-    if (!/^(index\.html|game\.css|src\/[a-z0-9_-]+\.js|assets\/music\/[a-z0-9_-]+\.mp3)$/.test(file)) {
+    if (!soundAssetPath.test(file) && !/^(index\.html|game\.css|src\/[a-z0-9_-]+\.js|assets\/music\/[a-z0-9_-]+\.mp3)$/.test(file)) {
       response.writeHead(404).end();
       return;
     }

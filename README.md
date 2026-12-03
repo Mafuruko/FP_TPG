@@ -16,9 +16,9 @@ Built with vanilla ES modules, Canvas 2D, procedural SVG studio assets, and a ze
 - **Stop Work & Profiles**: Open any villager's profile in the **Villagers** panel to inspect their portrait, life stage, age, active task, Health/Fed/Energy percentages, skill XP, and children count, or click **Stop work** to clear their assignment.
 
 ### 2. Resource Gathering, Economy & Skills
-- **Four Village Counters**: Track **Food** (starts at 28), **Wood**, **Stone**, and **Knowledge** in the top HUD bar.
-- **Physical Supply Delivery**: Villagers harvest berry bushes, coconut palms, crops, fishing spots (Food), trees (Wood), and stone deposits (Stone), then physically carry bundles back to the campfire or a completed **Food Storage** before counters increase.
-- **Renewable Regrowth**: Depleted berry bushes and felled trees visually change state (`partial`, `empty`, `stump`) and automatically regrow after 35 seconds.
+- **Four Village Counters**: Track **Food**, **Wood**, **Stone**, and **Tech Points** in the top HUD bar. The starting camp holds up to 120 Food, 80 Wood, and 60 Stone. A new Medium island starts with 60 Food.
+- **Physical Supply Delivery**: Villagers carry harvested supplies back to the campfire or a completed storage building. A villager with a load waits when storage lacks room to unload.
+- **Food Progression**: Start with berries and slower-recovering coconuts, restore the garden to grow crops, then unlock fishing and occasional coastal crab catches. Temporary brown and red mushrooms give children and adults extra foraging opportunities. See the [food economy guide](docs/FOOD_ECONOMY.md) for production, recovery, and food security.
 - **Per-Villager Skill Growth**: Completing any job grants `+1` skill XP in that discipline, reducing work time (`max(1s, 3.2s - skill × 0.12s)`) and increasing carry yield (`2 + floor(skill / 4)`, up to 5 items per trip).
 
 ### 3. Village Building & Expansion
@@ -27,12 +27,13 @@ Built with vanilla ES modules, Canvas 2D, procedural SVG studio assets, and a ze
   |---|---|---|
   | **House** | 10 Wood · 4 Stone | Raises population capacity by **+3**. |
   | **Family House** | 18 Wood · 8 Stone | Raises population capacity by **+2** and unlocks starting families. |
-  | **Food Storage** | 12 Wood · 4 Stone | Adds an extra supply delivery point closer to gathering zones. |
-  | **Research Hut** | 14 Wood · 6 Stone | Increases Knowledge earned per research cycle from **2 → 3**. |
+  | **Food Storage** | 12 Wood · 4 Stone | Adds 200 Food capacity and another delivery point. |
+  | **Supply Storage** | 14 Wood · 6 Stone | Adds 200 Wood and 200 Stone capacity and another delivery point. |
+  | **Research Hut** | 10 Wood · 5 Stone | The first recommended building. Assign an adult to earn Tech Points. |
   | **Healing Hut** | 12 Wood · 6 Stone | Increases Health restored per healing action from **50 → 75**. |
 - **Live Placement Validation**: Hovering shows a translucent building ghost with green (valid) or red (blocked) footprint tiles. Placement checks valid build zones, terrain/water rules, villager clearance, and a clear path to the entrance.
 - **Multi-Stage Construction**: Assigned builders advance sites through 5 visual stages (`foundation` → `25%` → `50%` → `75%` → `completed`).
-- **12-Building Gallery**: Inspect artwork, footprints, purposes, and all construction states for all 12 studio building designs (`House`, `Family House`, `Food Storage`, `Farm Building`, `Research Hut`, `Crafting Hut`, `Healing Hut`, `School`, `Collection Hut`, `Fishing Dock`, `Campfire`, `Ancient Monument`).
+- **Building Gallery**: Inspect artwork, footprints, purposes, and construction states for buildings such as the Food Storage, Supply Storage, Research Hut, School, Fishing Dock, and Ancient Monument.
 
 ### 4. Villager Needs, Life Cycle, Families & Healing
 - **Needs & Routines**: Villagers track **Hunger**, **Energy**, and **Health**. They automatically eat `1 Food` when hungry (`≤ 70%`), lose health if starving (`≤ 20%`), and rest (`sleep` animation) when energy drops below `45%`.
@@ -40,27 +41,20 @@ Built with vanilla ES modules, Canvas 2D, procedural SVG studio assets, and a ze
 - **Aging & Life Stages**: Villagers age over time through **Baby** (`0–1`), **Child** (`2–17`), **Adult** (`18–64`), and **Elder** (`65–89`), passing away at age `90`. Babies cannot work; children can gather, collect, and fish.
 - **Starting Families**: Once a **Family House** is built, housing capacity is available, and the village has at least `12 Food`, drop one eligible adult onto another to welcome a baby. Parents record partner/parent/child links, and one parent spends 30 seconds holding and caring for the newborn.
 
-### 5. Research & Village-Wide Abilities
-- **5 Starting Abilities**: `Gathering`, `Woodcutting`, `Stone gathering`, `Basic construction`, and `Research`.
-- **Earn Knowledge**: Assign villagers to the lit **Campfire** (`+2` Knowledge) or a completed **Research Hut** (`+3` Knowledge).
-- **5 Unlockable Research Projects** (in the **Research** menu):
-  | Ability | Cost | Prerequisite | Effect |
-  |---|---|---|---|
-  | **Healing** | 10 Knowledge | None | Allows villagers to care for sick/injured neighbors. |
-  | **Farming** | 12 Knowledge | Clear the spring | Unlocks tending and harvesting the 8 spring crop plots (`carrot`, `corn`, `potato`, `cabbage`, `tomato`; harvests `7 Food` at stage 3) and restoring the garden. |
-  | **Fishing** | 18 Knowledge | Restore the garden | Look for small fish and ripples at river and coastal fishing spots. Some spots require Fishing skill level 3 or the repaired bridge. |
-  | **Advanced construction** | 24 Knowledge | None | Enables repairing the eastern bridge. |
-  | **Ancient knowledge** | 28 Knowledge | Investigate the cave | Unlocks reading the waterfall marks and restoring the ancient monument. |
+### 5. Research & Village Technology
+
+- Build a Research Hut first, then assign a villager there to earn Tech Points. Personal Research rank and village Science increase the output of each completed cycle.
+- Spend Tech Points in **Research** to advance Farming, Medicine, Fertility, Construction, Science, and Spirituality from I to III. See the [technology guide](docs/TECHNOLOGY_PROGRESSION.md) for costs, benefits, and prerequisites.
 
 ### 6. Seven-Landmark Island Progression
 Click any landmark without a villager selected to view its clue, or assign a villager to complete it once requirements are met:
-1. **Light the campfire** — `4 Wood`. Creates a place to research Knowledge.
-2. **Clear the spring** — `5 Stone` + lit campfire. Stabilizes the streambed and opens 8 farmable crop plots.
-3. **Restore the garden** — `6 Wood · 4 Food` + **Farming**. Restores the flower garden and unlocks Farming-to-Fishing progression and Moonlight Butterfly spawns.
-4. **Repair the eastern bridge** — `14 Wood · 8 Stone` + **Advanced construction**. Opens walkable access to the eastern island and eastern fishing/collectible zones.
-5. **Investigate the cave** — `5 Wood` + lit campfire. Unlocks cave access and **Ancient knowledge** research.
-6. **Read the marks by the waterfall** — **Ancient knowledge**. Clears the waterfall flow and opens the hidden waterfall passage.
-7. **Restore the island monument** — `12 Stone · 8 Wood` + **Ancient knowledge** + waterfall passage + restored garden. Awards the **Island Restoration** achievement in **Achievements** and lets you continue sandbox play indefinitely.
+1. **Light the campfire** — `4 Wood`. Gives villagers a place to rest and opens the way to the spring and cave.
+2. **Clear the spring** — `5 Stone` + lit campfire. Opens the freshwater supply for six crop plots.
+3. **Restore the garden** — `6 Wood · 4 Food` + cleared spring + **Farming II**. Enables crop farming, access to Farming III, and Moonlight Butterfly spawns.
+4. **Repair the eastern bridge** — `14 Wood · 8 Stone` + **Construction II**. Opens eastern fishing and collectible areas.
+5. **Investigate the cave** — `5 Wood` + lit campfire. Makes **Spirituality II** available in Research.
+6. **Read the marks by the waterfall** — investigated cave + **Spirituality II**. Opens the hidden waterfall passage.
+7. **Restore the island monument** — `12 Stone · 8 Wood` + **Construction III** + **Spirituality III** + waterfall passage + restored garden. Awards the **Island Restoration** achievement.
 
 ### 7. Collection Book & Live Island Discoveries
 - **25 Collectibles Across 4 Tabs**: 10 seashells, 5 minerals, 5 ancient artifacts, and 5 animated butterflies.
@@ -119,7 +113,7 @@ ISLAND_PORT=3000 npm start
 npm test
 ```
 
-Open [http://localhost:8080](http://localhost:8080) in a modern browser. Restart `npm start` after editing any HTML studio file under `assets/` so the server reloads its generated modules.
+Open [http://localhost:8080](http://localhost:8080) in a modern browser. After pulling changes to `tools/serve.js` or its imports, stop the running server with `Ctrl+C`, run `npm start` again, and reload the game. A server left running from before the sound update returns `404` for WAV files. To check the audio route, open [the button click sample](http://localhost:8080/assets/soundeffects/ui/button_click_01.wav). In the game, click or tap once to enable sound effects and ambience.
 
 ### Publish on a static website
 
@@ -127,7 +121,9 @@ Run `npm run build:static` and publish the **contents of `dist/site/`**. Set `di
 
 The build includes the generated `studio/` scripts and CSS, the game code, and music. Its relative URLs also work inside a website subdirectory.
 
-For GameEduKasi, run `npm ci` and `npm run build:web`. Publish the contents of `dist/gameedukasi/` with `index.html` at the archive root. The page contains the game scripts, generated art modules, and styles. When updating an existing publication with music already in `assets/music/`, replace just the published `index.html`.
+For GameEduKasi, run `npm ci` and `npm run build:web`. Publish the contents of `dist/gameedukasi/` with `index.html` at the archive root. The page contains the game scripts, generated art modules, and styles. Upload the generated `assets/` folder alongside it so the game can load its music, effects, and dialogue sounds.
+
+For a ZIP upload, include the generated `index.html`, `assets/music/`, and `assets/soundeffects/` from `dist/gameedukasi/`. Zipping the repository root includes development tools such as `node_modules/.bin/esbuild.cmd`, which GameEduKasi rejects.
 
 ---
 

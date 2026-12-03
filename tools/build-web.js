@@ -2,6 +2,7 @@ import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { readStudioModules } from './studios.js';
+import { copySoundAssets } from './sound-assets.js';
 
 const root = new URL('../', import.meta.url);
 const output = new URL('dist/gameedukasi/', root);
@@ -47,6 +48,7 @@ await mkdir(new URL(music, output), { recursive: true });
 const tracks = (await readdir(new URL(music, root))).filter(name => name.endsWith('.mp3'));
 await Promise.all([
   writeFile(new URL('index.html', output), page, 'utf8'),
+  copySoundAssets(root, output),
   ...tracks.map(name => copyFile(new URL(music + name, root), new URL(music + name, output))),
 ]);
 console.log('Bundled website ready in dist/gameedukasi/');

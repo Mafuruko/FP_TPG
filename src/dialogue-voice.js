@@ -1,47 +1,42 @@
-const emotions = {
-  happy: [1.13, 1, 0.07], laughing: [1.21, 0.9, 0.07], proud: [1.05, 1.06, 0.07],
-  surprised: [1.22, 0.88, 0.08], smug: [1.03, 1.08, 0.065], thinking: [0.97, 1.12, 0.055],
-  worried: [0.96, 1.19, 0.05], angry: [0.9, 0.87, 0.08], sad: [0.87, 1.3, 0.047],
-  sleepy: [0.8, 1.34, 0.048], mysterious: [0.9, 1.19, 0.055],
+const expressionTuning = {
+  happy: [1.14, 0.92], laughing: [1.21, 0.85], proud: [1.04, 1.06],
+  surprised: [1.18, 0.89], smug: [1.01, 1.08], thinking: [0.94, 1.18],
+  worried: [0.96, 1.14], angry: [0.90, 0.88], sad: [0.86, 1.27],
+  sleepy: [0.80, 1.34], mysterious: [0.90, 1.19], neutral: [1, 1],
 };
 
-export function createDialogueVoice(settings, { basePitch = 145 } = {}) {
-  let context;
-  let nextTone = 0;
+export function createDialogueVoice(mixer, settings) {
+  let next = 0;
+  let busyUntil = 0;
 
-  function unlock() {
-    if (settings.voiceMute || !settings.voice) return;
-    const AudioContext = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContext) return;
-    try {
-      context ??= new AudioContext();
-      if (context.state === 'suspended') context.resume().catch(() => {});
-    } catch { /* Keep dialogue readable when audio is unavailable. */ }
+  function enabled() {
+    return mixer.enabled && !settings.voiceMute && settings.voice > 0 && settings.master > 0;
   }
 
-  function syllable(letter, expression, index, rate) {
-    if (context?.state !== 'running' || settings.voiceMute || !settings.voice || !/[a-z]/i.test(letter)) return;
-    const now = context.currentTime;
-    if (now < nextTone) return;
-    const [pitch, pace, loudness] = emotions[expression] ?? [1, 1, 0.06];
-    const length = 0.072 * pace;
-    nextTone = now + Math.max(0.072, pace * 3.7 / rate);
-    const frequency = basePitch * pitch * (0.97 + ((index * 7 + letter.charCodeAt(0)) % 9) * 0.021);
-    const volume = loudness * settings.master * settings.voice / 10000;
-    const envelope = context.createGain();
-    envelope.gain.setValueAtTime(0.0001, now);
-    envelope.gain.linearRampToValueAtTime(Math.max(0.0001, volume), now + 0.012);
-    envelope.gain.exponentialRampToValueAtTime(0.0001, now + length);
-    envelope.connect(context.destination);
-    const tone = context.createOscillator();
-    tone.type = 'triangle';
-    tone.frequency.setValueAtTime(frequency, now);
-    tone.frequency.exponentialRampToValueAtTime(frequency * 0.79, now + length);
-    tone.connect(envelope);
-    tone.onended = () => { tone.disconnect(); envelope.disconnect(); };
-    tone.start(now);
-    tone.stop(now + length);
+  function syllable(letter, expression, index, speed) {
+    if (!enabled() || !/\p{L}/u.test(letter) || mixer.time < next) return;
+    const [pitch, pace] = expressionTuning[expression] || expressionTuning.neutral;
+    const normalized = letter.normalize('NFD')[0].toLowerCase();
+    const vowel = ({ a: 'ah', e: 'eh', i: 'ee', o: 'oh', u: 'oo', m: 'mm', n: 'mm' })[normalized]
+      || ['eh', 'oo', 'ah', 'mm', 'oh', 'ee'][index % 6];
+    next = mixer.time + Math.max(0.112, pace * 5.4 / speed);
+    busyUntil = mixer.time + 0.31;
+    mixer.play('auron/syllable_' + vowel, {
+      bus: 'voice', gain: 1, rate: pitch * (0.94 + index % 7 * 0.021) * (speed >= 70 ? 1.14 : 1),
+    });
   }
 
-  return { unlock, syllable };
+  function line(expression) {
+    if (!enabled()) return;
+    busyUntil = mixer.time + 1.22;
+    mixer.play('auron/babble_' + (Object.hasOwn(expressionTuning, expression) ? expression : 'neutral'),
+      { bus: 'voice', variants: 2, gain: 1 });
+  }
+
+  function stop() {
+    mixer.stop('voice');
+    next = busyUntil = 0;
+  }
+
+  return { syllable, line, stop, get speaking() { return enabled() && mixer.time < busyUntil; } };
 }

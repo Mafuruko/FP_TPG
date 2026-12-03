@@ -42,6 +42,7 @@ const BD={
 house:{n:'House',cat:'housing',fw:3,fh:3,wh:16,rh:34,wi:3,prof:'cone',rs:'thatch',up:1,wall:['#b88a56','#9a6f40','#7a5430'],roof:['#e8c870','#d0a850','#a88438'],use:'Basic villager housing. Round thatched hut. Increases population capacity.',prod:{populationCapacity:4}},
 family_house:{n:'Family House',cat:'housing',fw:4,fh:3,wh:18,rh:22,wi:3,prof:'hip',rs:'tile',up:1,wall:['#ecd8a8','#d6c090','#aa9060'],roof:['#e08c5a','#c87040','#a05430'],use:'Cottage with porch, picket fence and dormer. Adults form families and have children here.',prod:{populationCapacity:6,allowsFamilies:true}},
 food_storage:{n:'Food Storage',cat:'storage',fw:4,fh:3,wh:14,rh:14,lift:10,stilts:1,wi:7,prof:'gran',rs:'thatch',up:1,wall:['#a8825a','#8a6a45','#6a5035'],roof:['#c0ae82','#a39064','#807048'],use:'Raised granary on stilts that keeps berries, crops and fish safe.',prod:{foodCapacity:200}},
+supply_storage:{n:'Supply Storage',cat:'storage',fw:4,fh:3,wh:20,rh:20,tw:2,wi:3,dc:1,open:1,prof:'gable',rs:'tile',up:1,wall:['#a87c4e','#8c643c','#6c4c2e'],roof:['#b4a6cc','#8c7ca8','#675a82'],use:'Open timber-and-stone shed with log racks and cut blocks. Raises how much wood and stone the village can store.',prod:{woodCapacity:200,stoneCapacity:200}},
 farm_building:{n:'Farm Building',cat:'production',fw:4,fh:3,wh:20,rh:22,tw:5,wi:3,dw:14,dh:14,prof:'gam',rs:'tile',up:1,wall:['#d4b078','#b89458','#947238'],roof:['#6fae68','#559a56','#3f7a42'],use:'Barn with hayloft and weathervane. Supports crop plots, tools and baskets.',prod:{farmSlots:6,enables:'farming'}},
 research_hut:{n:'Research Hut',cat:'research',fw:4,fh:3,wh:22,rh:20,tw:8,wi:14,dc:1,prof:'dome',rs:'tile',frame:'#9a9488',up:1,wall:['#a8a090','#8e8678','#6e6658'],roof:['#62a8c8','#4a8cae','#356c8a'],use:'Observatory tower with dome and telescope. Villagers research technologies and mysteries.',prod:{researchSlots:2,enables:'research'}},
 crafting_hut:{n:'Crafting Hut',cat:'production',fw:4,fh:3,wh:18,rh:8,tw:12,wi:3,open:1,prof:'flat',rs:'plank',up:1,wall:['#8a6a45','#705436','#583f28'],roof:['#c0623e','#a04c2e','#7a3a22'],use:'Open-front workshop with forge, anvil and chimney. Crafts tools and items.',prod:{craftingSlots:2,enables:'crafting'}},
@@ -55,7 +56,7 @@ const HS=['ghost','foundation','p25','p50','p75','completed','damaged','repaired
 const statesOf=t=>t==='campfire'?['unlit','lit','strong','extinguished','neglected']:t==='monument'?['inactive','fragment_1','fragment_2','fragment_3','fragment_4','restored']:BD[t].up?[...HS,'upgraded']:HS;
 const PROG={ghost:1,foundation:0,p25:.25,p50:.5,p75:.75};
 /* ---------- hut generator: shared construction logic, per-building silhouettes ---------- */
-const PROF={cone:(t,H)=>3+(H-3)*Math.pow(t,1.1),hip:(t,H)=>H*(.42+.58*Math.pow(t,.7)),gran:(t,H)=>H*(.3+.7*t),gam:(t,H)=>t<.35?H*(.4+.5*t/.35):H*(.9+.1*(t-.35)/.65),dome:(t,H)=>H*Math.sqrt(Math.max(0,1-(1-t)*(1-t))),cap:(t,H)=>H*Math.sqrt(Math.max(0,1-Math.pow(1-t,3))),flat:(t,H)=>H,pediment:(t,H)=>H*(.04+.96*t)};
+const PROF={cone:(t,H)=>3+(H-3)*Math.pow(t,1.1),hip:(t,H)=>H*(.42+.58*Math.pow(t,.7)),gran:(t,H)=>H*(.3+.7*t),gam:(t,H)=>t<.35?H*(.4+.5*t/.35):H*(.9+.1*(t-.35)/.65),dome:(t,H)=>H*Math.sqrt(Math.max(0,1-(1-t)*(1-t))),cap:(t,H)=>H*Math.sqrt(Math.max(0,1-Math.pow(1-t,3))),flat:(t,H)=>H,gable:(t,H)=>H*(.16+.84*Math.pow(t,.85)),pediment:(t,H)=>H*(.04+.96*t)};
 function hut(t,st){const s=BD[t],W=s.fw*16,D=s.fh*16,wh=s.wh,rh=s.rh,tw=s.tw||0,lift=s.lift||0,H=Math.max(D,tw+rh+wh+lift+5),b=mkB(W,H),{P,R,X,Ln}=b,G=H-2,wb=H-6-lift,wt=wb-wh+1,eave=wt+2,top=eave-rh+1,wi=s.wi!==undefined?s.wi:3,wx0=wi,wx1=W-wi-1,ww=wx1-wx0+1,cx=W>>1,dw=s.dw||8,dh=s.dh||11,et=(s.fw-1)>>1,dx=s.dc?cx-(dw>>1):et*16+4,fr=s.frame||TR[1];
 const p=PROG[st]!==undefined?PROG[st]:1,done=p===1,wf=p<.2?0:p<.4?.4:1,rf=p<.4?0:p<.6?.35:p<.9?.8:1,upg=st==='upgraded',dmg=st==='damaged',rep=st==='repaired',[w1,w2,w3]=s.wall,[r1,r2,r3]=s.roof,STN=upg?'#aaa498':'#8a8478';
 R('shadow',2,H-3,W-4,3,'#000');
@@ -80,6 +81,28 @@ for(let x=2;x<W-2;x+=4)if(x<dx-4||x>dx+dw+4){R('foreground',x,G-9,2,7,'#f4f0e0')
 if(t==='food_storage'){for(let k=0;k<3;k++)R('decoration',wx0+4+k*5,wt+4,2,6,DK);R('decoration',wx1-12,wb-6,9,6,'#a87848');R('decoration',wx1-12,wb-6,9,1,TR[1]);R('decoration',wx1-8,wb-6,1,6,TR[1]);
 R('floor',dx+1,wb+3,1,G-3-wb-3,TR[1]);R('floor',dx+7,wb+3,1,G-3-wb-3,TR[1]);for(let y=wb+4;y<G-3;y+=3)R('floor',dx+1,y,7,1,TR[0]);
 R('foreground',3,G-11,9,9,'#d8c8a0');R('foreground',3,G-11,9,2,'#b8a880');P('foreground',7,G-12,DK);R('foreground',13,G-8,7,6,'#d8c8a0');R('foreground',W-16,G-12,10,11,'#a87848');R('foreground',W-16,G-10,10,1,TR[1]);R('foreground',W-16,G-5,10,1,TR[1]);R('foreground',W-14,G-12,6,1,'#6aaecb');R('roof',cx-1,top-1,2,2,TR[1])}
+if(t==='supply_storage'){const px=(l,x,y,rows,pal)=>rows.forEach((r,j)=>[...r].forEach((c,i)=>pal[c]&&P(l,x+i,y+j,pal[c]))),
+LP={k:'#4a3220',b:'#8a5a34',h:'#a8743f',w:'#e8c490',r:'#b88650'},log=(l,x,y)=>px(l,x,y,[' khhk ','khwwbk','bwrrwb','bwrrwb','kbwwbk',' kbbk '],LP),
+SP={k:'#5e5a54',h:'#d6d1c4',m:'#aaa498',d:'#827d74'},stone=(l,x,y,w,h)=>{R(l,x,y,w,h,SP.m);R(l,x,y,w-1,1,SP.h);R(l,x,y+1,1,h-2,SP.h);R(l,x+w-1,y+1,1,h-1,SP.d);R(l,x,y+h-1,w,1,SP.k);P(l,x+(w>>1),y+2,SP.d)};
+/* open bays: log rack on the left, cut stone on the right */
+[[0,3],[1,2],[2,1]].forEach(([row,n])=>{for(let k=0;k<n;k++)log('decoration',wx0+5+k*6+row*3,wb-5-row*5)});
+R('decoration',wx0+3,wb-12,2,13,TR[0]);R('decoration',wx0+23,wb-12,2,13,TR[0]);
+[[0,0,8],[0,8,7],[0,15,7],[1,3,8],[1,11,8],[2,7,8]].forEach(([row,x,w])=>stone('decoration',cx+3+x,wb-4-row*5,w,5));
+/* frame: centre post, tie beam, corner braces, eave shadow */
+R('decoration',cx-2,wt,4,wh+1,TR[0]);R('decoration',cx-2,wt,1,wh+1,'#a8743f');R('decoration',wx0,wt,ww,2,DK);R('decoration',wx0,wt+2,ww,2,TR[0]);R('decoration',wx0,wt+2,ww,1,'#a8743f');
+[[wx0+2,1],[wx1-2,-1],[cx-3,-1],[cx+2,1]].forEach(([x,d])=>Ln('decoration',x,wt+8,x+d*4,wt+4,'#a8743f'));
+[wx0,wx1-2].forEach(x=>{R('decoration',x,wt+2,3,wh-1,TR[0]);R('decoration',x,wt+2,1,wh-1,'#a8743f');R('decoration',x-1,wb-1,5,2,SP.m);R('decoration',x-1,wb-1,5,1,SP.h)});
+/* gable trim and supply sign */
+if(!dmg)for(let i=0;i<rh;i++){const[x0,x1]=rowX(i);P('roof',x0,top+i,'#c8985a');P('roof',x1,top+i,TR[0])}
+R('roof',wx0-2,eave,ww+4,1,TR[1]);
+const sy=top+7;R('decoration',cx-9,sy,18,10,TR[1]);R('decoration',cx-8,sy+1,16,8,'#e8d0a0');R('decoration',cx-8,sy+8,16,1,'#c8a878');log('decoration',cx-7,sy+2);stone('decoration',cx+1,sy+3,6,5);
+R('roof',cx-1,top-2,2,3,TR[0]);
+/* front corners: chopping stump with axe, small stone pile */
+R('foreground',2,G-5,8,5,TR[0]);R('foreground',3,G-5,1,5,'#a8743f');R('foreground',2,G-6,8,2,'#e8c490');R('foreground',5,G-6,2,1,'#b88650');Ln('foreground',6,G-7,11,G-12,'#c8985a');R('foreground',3,G-9,4,3,'#9aa0aa');R('foreground',3,G-9,4,1,'#d8dce4');
+stone('foreground',W-13,G-4,7,4);stone('foreground',W-7,G-5,6,5);stone('foreground',W-11,G-8,6,4);
+
+if(upg){[wx0+4,wx1-6].forEach(x=>{R('foreground',x+1,wt+4,1,2,DK);R('foreground',x,wt+6,3,4,'#e8a83a');R('foreground',x+1,wt+7,1,2,'#fff4b0');R('foreground',x,wt+10,3,1,DK)});
+R('roof',cx-1,top-2,2,1,'#f2d95a');R('decoration',cx-9,sy,18,1,'#e8c25a');R('decoration',cx-9,sy+9,18,1,'#e8c25a')}}
 if(t==='farm_building'){R('wall',wx0,wt,1,wh,'#f4f0e0');R('wall',wx1,wt,1,wh,'#f4f0e0');R('decoration',cx-4,Math.round(top+rh*.5),9,8,'#f4f0e0');R('decoration',cx-3,Math.round(top+rh*.5)+1,7,6,DK);R('decoration',cx-3,Math.round(top+rh*.5)+4,7,3,'#e8c25a');
 R('decoration',cx,top-tw+1,1,tw,DK);R('decoration',cx-3,top-tw+2,7,1,'#e8c25a');R('decoration',cx+3,top-tw+1,2,1,'#c8503c');win(wx0+5,wt+7,6,6,dmg);win(wx1-10,wt+7,6,6,dmg);
 R('foreground',2,G-9,11,8,'#e0c060');R('foreground',2,G-6,11,1,'#a88438');R('foreground',2,G-9,11,1,'#f0d878');R('foreground',14,G-6,8,5,'#e0c060');Ln('foreground',W-6,G-16,W-8,G-1,TR[0]);R('foreground',W-10,G-17,6,1,'#9aa0aa');R('foreground',W-10,G-17,1,3,'#9aa0aa');R('foreground',W-4,G-17,1,3,'#9aa0aa');R('foreground',W-26,G-6,13,4,TR[0]);R('foreground',W-25,G-7,11,2,'#6aaecb')}
@@ -104,7 +127,7 @@ R('decoration',wx0-3,wt-3,ww+6,4,'#d8d4c4');R('decoration',wx0-3,wt-1,ww+6,1,'#b
 R('decoration',wx0+8,wb-11,9,10,'#e8f6fa');R('decoration',wx0+10,wb-9,3,3,'#f4a9b8');R('decoration',wx0+13,wb-7,2,4,'#6fe0d0');R('decoration',wx0+8,wb-2,9,2,TR[0]);R('decoration',wx1-16,wb-11,9,10,'#e8f6fa');R('decoration',wx1-14,wb-9,3,3,'#e8904a');R('decoration',wx1-11,wb-6,3,3,'#f2d95a');R('decoration',wx1-16,wb-2,9,2,TR[0]);
 [[wx0+9,'#c8503c'],[cx-2,'#f2d95a'],[wx1-14,'#3f8f8a']].forEach(([x,c])=>{R('decoration',x,wt+3,5,3,c);R('decoration',x+1,wt+6,3,2,c);P('decoration',x+2,wt+8,c)});
 R('foreground',2,G-14,7,12,RK[1]);R('foreground',2,G-14,7,2,RK[0]);R('foreground',3,G-19,5,5,'#6fe0d0');P('foreground',3,G-19,'#fff');R('foreground',W-10,G-14,8,12,'#c8703c');R('foreground',W-9,G-16,6,2,'#c8703c');R('foreground',W-10,G-9,8,1,'#8a4a2a')}
-if(upg){R('wall',wx0,wt+2,ww,1,'#e8c25a');if(!s.open&&!lift&&!s.steps)R('foreground',dx-4,G-9,2,3,'#f8e090');[[2,G-20],[W-4,G-20]].forEach(([x,y])=>R('decoration',x,y+16,2,2,'#f8e090'))}
+if(upg){if(t!=='supply_storage')R('wall',wx0,wt+2,ww,1,'#e8c25a');if(!s.open&&!lift&&!s.steps)R('foreground',dx-4,G-9,2,3,'#f8e090');[[2,G-20],[W-4,G-20]].forEach(([x,y])=>R('decoration',x,y+16,2,2,'#f8e090'))}
 if(dmg){[[W*.34,top+rh*.55,8,4],[W*.58,top+rh*.3,7,5],[W*.2,top+rh*.8,6,3]].forEach(([x,y,w,h])=>onRoof(x,y,w,h,DK));X('roof',W-12,eave-5,9,6);Ln('wall',wx1-14,wt+4,wx1-9,wb-2,DK);Ln('wall',wx1-9,wb-2,wx1-12,wb,DK);R('wall',wx1-10,wb-12,3,12,DK);R('foreground',3,G-3,8,2,TR[0]);R('foreground',6,G-5,5,2,TR[1]);R('foreground',W-22,G-2,6,2,TR[0])}
 if(rep){[[W*.34,top+rh*.55,8,4],[W*.58,top+rh*.3,7,5],[W*.2,top+rh*.8,6,3]].forEach(([x,y,w,h])=>{onRoof(x,y,w,h,'#e8d89a');Ln('roof',x,y,x+w-1,y+h-1,'#b89850')});R('wall',wx1-10,wb-12,3,12,'#dcae80');R('foreground',W-22,G-2,6,2,'#dcae80')}}
 return{b,svg:finish(b,st==='ghost'),w:W,h:H}}

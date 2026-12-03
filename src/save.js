@@ -1,5 +1,6 @@
-import { initializeWorldWildlife, updateWorld } from './world.js';
+import { initializeWorldWildlife, syncStorageLimits, updateWorld } from './world.js';
 import { ensureStoryState } from './story.js';
+import { initializeTechnology } from './technology.js';
 
 const key = 'island-colony.village.v1';
 export const offlineLimit = 90;
@@ -159,6 +160,8 @@ export function restoreVillage(world, save) {
     if (!Object.hasOwn(save.state, field)) delete world.state[field];
   }
   Object.assign(world.state, save.state, { resources });
+  syncStorageLimits(world);
+  initializeTechnology(world.state);
   ensureStoryState(world.state);
   world.climate.reset();
   world.fishParticles = [];
@@ -172,7 +175,7 @@ export function advanceOffline(world, savedAt, now = Date.now()) {
   if (world.state.time.paused) return 0;
   const elapsed = Math.max(0, Math.min(offlineLimit, (now - savedAt) / 1000));
   for (let remaining = elapsed; remaining > 0; remaining -= 0.25) {
-    updateWorld(world, Math.min(0.25, remaining));
+    updateWorld(world, Math.min(0.25, remaining), { online: false });
   }
   return elapsed;
 }

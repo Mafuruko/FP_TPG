@@ -2,15 +2,20 @@ import { describeInteraction } from './assets.js';
 import { CLOCK_CONFIG, sampleWeather } from './climate.js';
 import { findRoute, neighbors, tileToWorld, walkable, worldToTile } from './geometry.js';
 import { emitGroundDust, groundContact, groundPosition, villagerGroundTuning } from './ground.js';
-import { buildingRequirement, construction, costLabel, createFarmPlots, economy, landmarks, nearbyBuilding, researchProjects } from './progression.js';
+import { createWildFood, sampleFoodTrend } from './food-economy.js';
+import { buildingRequirement, construction, costLabel, createFarmPlots, economy, isStorage, landmarks, nearbyBuilding } from './progression.js';
+import { applyTechnologyLevel, canWorkGarden, familyReadiness, familyRestRate, initializeTechnology, legacyTechnology, researchGoal, researchRate,
+  technologies, technologyCost, technologyEffects, technologyIssue, technologyLevel, technologyNumerals, technologyPurchases } from './technology.js';
 import { initializeVillagerProgress, initializeVillagerQuirks, jobSkill, promoteToChampion, skillBenefits, skillForJob,
   skillProgress, villagerSkills, villagerWorkTuning as tuning } from './villagers.js';
-import { buildingPoints as worldBuildingPoints, buildingTile, moveVillager, previewPlacement, villagerNavigationTile } from './world.js';
+import { hasInheritedCurls, inheritVillagerGenetics, inheritedAppearance, initializeVillagerGenetics } from './villager-genetics.js';
+import { createIslandEvents } from './island-events.js';
+import { buildingPoints as worldBuildingPoints, buildingTile, moveVillager, previewPlacement, syncStorageLimits, villagerNavigationTile } from './world.js';
 import { ensureStoryState, evaluateAchievementsAndChallenges, getSurvivalStage, STORY_CONFIG } from './story.js';
-import { dailyFood, foodPerDay, foodSecurity, foodUse, illnessSeverity, initializeSurvival, phaseDuration, sourceCapacity, survival,
+import { dailyFood, foodDemandMultiplier, foodIsUrgent, foodPerDay, foodSecurity, foodUse, illnessSeverity, initializeSurvival, phaseDuration, sourceCapacity, survival,
   treatmentEffects } from './survival.js';
 import { BALANCE_CONFIG, computeSeasonState, createInitialAnimalEcology, dailyFishingChance, destroyRefundRate,
-  difficultyScale, scaleChance, scaleDrop, seededRoll } from './balance.js';
+  difficultyScale, scaleDrop, seededRoll } from './balance.js';
 
 const stages = ['foundation', 'p25', 'p50', 'p75', 'completed'];
 const springLayout = 4;
@@ -18,6 +23,7 @@ const labels = {
   gather: 'Gathering food', chop: 'Cutting wood', mine: 'Gathering stone', build: 'Building',
   research: 'Researching', farm: 'Tending crops', fish: 'Fishing', heal: 'Healing',
   hunt: 'Hunting wildlife',
+  inspect_encounter: 'Investigating a shoreline find',
   investigate: 'Investigating', family: 'Spending time together', collect: 'Collecting',
   mourn: 'Paying respects',
 };
@@ -49,6 +55,7 @@ export function startGameplay(world) {
   const eventListeners = new Set();
   const camp = map.objects.find(object => object.type === 'campfire_site');
   const story = ensureStoryState(state);
+  initializeTechnology(state);
   state.simulation ??= {
     nextNeeds: survival.mealInterval,
     nextCollectible: 8,
@@ -57,6 +64,9 @@ export function startGameplay(world) {
   };
   const clock = state.simulation;
   initializeSurvival(state);
+  const wildFood = createWildFood(world, reservedHaul);
+  const islandEvents = createIslandEvents(world, { announce: eventNotice, inflictIllness, sheltered: stormSheltered,
+    arrivalIssue, welcome: welcomeSurvivor, injure: eventInjury });
   let revision = 0;
   let reachableCollectibleTiles;
   const previewRoutes = new Map();
@@ -83,21 +93,47 @@ export function startGameplay(world) {
     const name = villagerSkills[skill].label;
     if (before.tier !== after.tier) {
       announce(`${villager.name} reached ${after.rank.name} ${name}. ${skillBenefits(skill, after.rank)}.`);
+      world.onSound?.('village/skill_level_up', villager.position);
       villager.reaction = { icon: 'skillup', expression: 'happy', until: state.time.seconds + 2 };
     } else {
       villager.reaction = { icon: 'skillup', until: state.time.seconds + 0.9 };
     }
   }
 
-  function announce(message) {
+  function announce(message, options) {
     revision++;
-    for (const listener of listeners) listener(message);
+    for (const listener of listeners) listener(message, options);
   }
 
   function emitEvent(type, payload = {}) {
     revision++;
     const event = { type, ...payload };
     for (const listener of eventListeners) listener(event);
+  }
+
+  function eventNotice(message, options) {
+    announce(message, options);
+    emitEvent('island_event_update');
+  }
+
+  function eventInjury(villager, damage, floor, cause) {
+    villager.needs.health = Math.max(Math.min(floor, villager.needs.health), villager.needs.health - damage);
+    villager.needs.energy = Math.max(0, villager.needs.energy - 15);
+    if (villager.needs.health <= 0) killVillager(villager, cause);
+    else {
+      villager.recoveryUntil = Math.max(state.time.seconds + 24, villager.recoveryUntil || 0);
+      villager.reaction = { icon: 'danger', until: state.time.seconds + 2 };
+    }
+  }
+
+  function stormSheltered(villager) {
+    if (villager.route.length) return false;
+    const nearest = villagerNavigationTile(world, villager);
+    const shelters = [
+      ...camp.interactionPoints,
+      ...state.buildings.filter(site => site.state === 'completed' && ['house', 'family_house'].includes(site.type)).flatMap(buildingPoints),
+    ];
+    return shelters.some(point => distance(point, nearest) <= 1);
   }
 
   function checkAchievements() {
@@ -135,6 +171,7 @@ export function startGameplay(world) {
   }
 
   function refreshCollision() {
+    syncStorageLimits(world);
     world.collision = map.collisionGrid.map(row => row.slice());
     if (state.worldFlags.repair_bridge) for (const { x, y } of map.bridge.footprint) world.collision[y][x] = 0;
     if (state.worldFlags.light_cave) world.collision[23][18] = 0;
@@ -186,7 +223,8 @@ export function startGameplay(world) {
     if (state.villagers.some(villager => footprint.has(key(villagerNavigationTile(world, villager))))) {
       return 'Wait until the villagers have cleared that footprint.';
     }
-    const site = { id: `site_${state.buildings.length + 1}`, type, tile, state: 'foundation', progress: 0,
+    const nextSiteId = state.buildings.reduce((largest, site) => Math.max(largest, Number(/^site_(\d+)$/.exec(site.id)?.[1] || 0)), 0) + 1;
+    const site = { id: `site_${nextSiteId}`, type, tile, state: 'foundation', progress: 0,
       ...(preview.rotation && { rotation: preview.rotation }) };
     if (!resources.canAfford(cost)) return `You need ${costLabel(cost)}.`;
     if (protectedStone() > stoneSupply() - cost.stone || bridgeReserve() > accessibleStone() - cost.stone) {
@@ -196,6 +234,7 @@ export function startGameplay(world) {
     state.buildings.push(site);
     refreshCollision();
     announce('Foundation placed. Drop a villager on it to start building.');
+    world.onSound?.('ui/foundation_place', tileToWorld(tile, tileSize));
     return null;
   }
 
@@ -241,14 +280,6 @@ export function startGameplay(world) {
     const definition = assets.buildings.find(b => b.type === site.type);
     const cost = construction[site.type] || {};
     const refundRate = destroyRefundRate(state);
-    const refunded = {};
-    for (const [key, amount] of Object.entries(cost)) {
-      const back = Math.floor(amount * refundRate);
-      if (back > 0) {
-        resources.add(key, back);
-        refunded[key] = back;
-      }
-    }
     if (site.state === 'completed') {
       const minCap = Math.max(map.villagerSpawns.length, state.villagers.length);
       if (site.type === 'house') state.world.populationCapacity = Math.max(minCap, state.world.populationCapacity - 3);
@@ -266,7 +297,15 @@ export function startGameplay(world) {
     }
     state.buildings.splice(index, 1);
     refreshCollision();
-    const refundText = Object.keys(refunded).length ? ` Refunded ${costLabel(refunded)}.` : ' No resources refunded on this difficulty.';
+    const refunded = {};
+    for (const [key, amount] of Object.entries(cost)) {
+      const back = Math.min(Math.floor(amount * refundRate), resources.space(key));
+      if (back <= 0) continue;
+      resources.add(key, back);
+      refunded[key] = back;
+    }
+    const refundText = Object.keys(refunded).length ? ` Refunded ${costLabel(refunded)}.`
+      : refundRate > 0 ? ' No room for a refund in storage.' : ' No resources refunded on this difficulty.';
     announce(`${definition?.name || site.type} destroyed.${refundText}`);
     return null;
   }
@@ -303,7 +342,7 @@ export function startGameplay(world) {
     const inside = penAnimals(siteId);
     if (inside.length >= BALANCE_CONFIG.animals.penCapacity) return 'This Animal Pen is full.';
     const cfg = BALANCE_CONFIG.animals.huntable[speciesKey];
-    if (!cfg) return 'Choose a deer, rabbit, or crab to shelter.';
+    if (!cfg || speciesKey === 'crab') return 'Choose a deer or rabbit to shelter.';
     const assetId = `wildlife_${speciesKey}`;
     const wild = state.wildlife.find(a => !a.penId && a.assetId === assetId);
     if (!wild) {
@@ -337,7 +376,7 @@ export function startGameplay(world) {
     const pen = state.buildings.find(b => b.id === siteId && b.type === 'animal_pen' && b.state === 'completed');
     if (!pen) return 'Animals can only be bred inside a completed Animal Pen.';
     const cfg = BALANCE_CONFIG.animals.huntable[speciesKey];
-    if (!cfg) return 'Choose a valid livestock species.';
+    if (!cfg || speciesKey === 'crab') return 'Choose a valid livestock species.';
     const inside = penAnimals(siteId);
     if (inside.length >= BALANCE_CONFIG.animals.penCapacity) return 'This Animal Pen is full.';
     const pair = inside.filter(a => a.assetId === `wildlife_${speciesKey}`);
@@ -403,46 +442,39 @@ export function startGameplay(world) {
     return economy.fishing[body] || economy.fishing.coast;
   }
 
-  function fishAvailable(target) {
+  function fishingStock(target) {
     const stock = state.fishingStocks[target.id];
-    const remaining = !stock || stock.readyAt <= state.time.seconds ? fishingRules(target).capacity : stock.remaining;
-    return Math.max(0, remaining - reservedHaul(target.id));
+    return !stock || stock.readyAt <= state.time.seconds ? fishingRules(target).capacity : stock.remaining;
+  }
+
+  function fishAvailable(target) {
+    return Math.max(0, fishingStock(target) - reservedHaul(target.id));
   }
 
   function fishPlan(target, points) {
-    if (!state.abilities.fish) return { error: 'Learn Fishing in Research first.' };
+    if (!state.abilities.fish) return { error: 'Unlock Farming III in Research first.' };
     if (!fishAvailable(target)) return { error: 'Fish are returning to this spot. Try another for now.' };
     return { job: 'fish', points, counter: 'food' };
   }
 
-  function research(id) {
-    const project = researchProjects[id];
-    if (!project || state.abilities[id]) return 'That ability is already available.';
-    if (project.flag && !state.worldFlags[project.flag]) return project.hint;
-    if (project.requiresAbility && !state.abilities[project.requiresAbility]) return project.hint;
-    if (!pay({ knowledge: project.cost })) return `You need ${project.cost} Knowledge.`;
-    state.abilities[id] = true;
-    if (id === 'heal') {
-      for (const member of state.villagers) {
-        if (member.work?.job === 'research' && member.work.ref?.id === camp.id) {
-          clearRoute(member);
-          stop(member);
-        }
-        if (member.preferredJob?.job === 'research' && member.preferredJob.ref?.id === camp.id) {
-          member.preferredJob = null;
-        }
-      }
-      announce('Learned healing. Campfire research is now complete—build a Research Hut for further Knowledge.');
-    } else {
-      announce(`Learned ${id.replaceAll('_', ' ')}.`);
-    }
-    emitEvent('research', { abilityId: id });
+  function research(id, level) {
+    const legacy = legacyTechnology[id];
+    const branch = legacy?.id || id;
+    const next = legacy?.level ?? level;
+    const issue = technologyIssue(state, branch, next);
+    if (issue) return issue;
+    const tier = technologies[branch].levels[next - 1];
+    applyTechnologyLevel(state, branch, next);
+    pay({ knowledge: tier.cost });
+    announce(`${technologies[branch].name} ${technologyNumerals[next - 1]} unlocked · ${tier.title}.`);
+    emitEvent('research', { abilityId: tier.abilities?.[0], technologyId: branch, level: next });
     checkAchievements();
     return null;
   }
 
   function puzzleBlocked(puzzle) {
     return (puzzle.ability && !state.abilities[puzzle.ability])
+      || puzzle.technology?.some(([id, level]) => technologyLevel(state, id) < level)
       || puzzle.flags?.some(flag => !state.worldFlags[flag])
       || !resources.canAfford(puzzle.cost || {});
   }
@@ -474,7 +506,7 @@ export function startGameplay(world) {
     const familiarity = a.relationships.bonds?.[b.id]?.points || 0;
     if (issue) return { issue, familiarity };
     const partners = a.relationships.partner === b.id && b.relationships.partner === a.id;
-    if (!partners && familiarity < survival.familiarityReady) {
+    if (!partners && familiarity < familyReadiness(state)) {
       return { label: 'Spend Time Together', familiarity };
     }
     if (!completeBuilding('family_house')) return { issue: 'Build a Family House first.', familiarity, partners };
@@ -493,11 +525,17 @@ export function startGameplay(world) {
 
   function plan(target, villager, continuingJob) {
     const kind = target.kind;
+    if (kind === 'encounter') return { job: 'inspect_encounter', points: mapFacingTile(target.tile),
+      label: target.key === 'crates' ? 'Inspect Crate' : target.key === 'raft' ? 'Meet Survivor' : 'Investigate Find',
+      icon: 'icon_curious', animation: 'investigate' };
+    if (target.id === camp.id && state.islandEvents.storm) {
+      return { job: 'rest_at_home', points: camp.interactionPoints, label: 'Shelter at Camp', animation: 'sit' };
+    }
     if (kind === 'villager') {
       if (target.id === villager.id) return { error: 'Choose another villager.' };
       if (target.id === world.heldVillager) return { error: 'This villager is being carried.' };
       if (target.illness || target.needs.health < (continuingJob === 'heal' ? 100 : 75)) {
-        return state.abilities.heal ? { job: 'heal', points: memberPoints(target) } : { error: 'Learn Healing in Research first.' };
+        return state.abilities.heal ? { job: 'heal', points: memberPoints(target) } : { error: 'Unlock Medicine II in Research first.' };
       }
       if (target.work?.manual && target.work.job !== 'family' || target.currentTask?.manual) {
         return { error: 'Let this villager finish their current order or give them a break first.' };
@@ -513,6 +551,7 @@ export function startGameplay(world) {
       if (!animal) return { error: 'That animal is no longer nearby.' };
       if (animal.penId) return { error: 'Animals inside a pen are safe and cannot be hunted.' };
       const asset = assets.registry.get(animal.assetId);
+      if (asset?.key === 'crab') return { error: 'Crabs are occasionally caught at coastal fishing spots.' };
       const cfg = BALANCE_CONFIG.animals.huntable[asset?.key];
       if (!cfg) return { error: 'This wildlife cannot be hunted.' };
       if (!state.abilities.hunt) return { error: 'Learn Hunting in Research first.' };
@@ -532,6 +571,7 @@ export function startGameplay(world) {
         return builders.length >= 2 ? { error: 'Two builders are already assigned here.' } : { job: 'build', points };
       }
       if (target.type === 'research_hut') {
+        if (technologyPurchases(state) === 12) return { error: 'The village has completed all technology upgrades.' };
         const coworkers = state.villagers.filter(member => member.id !== villager.id && member.work?.job === 'research' && member.work.ref.id === target.id);
         const available = points.filter(point => !coworkers.some(member => {
           const station = member.route.at(-1) || member.tile;
@@ -541,9 +581,8 @@ export function startGameplay(world) {
       }
       if (target.type === 'fishing_dock') return fishPlan(target, points.filter(point =>
         map.waterBodyGrid[point.waterTarget.y]?.[point.waterTarget.x] === 'ocean_001'));
-      if (target.type === 'house') return { job: 'rest_at_home', points, animation: 'sleep', label: 'Rest at House' };
+      if (['house', 'family_house'].includes(target.type)) return { job: 'rest_at_home', points, animation: 'sleep', label: 'Rest at Home' };
       if (target.type === 'animal_pen') return { error: 'Open the Animal Pen panel to shelter, breed, or release animals.' };
-      if (target.type === 'family_house') return { error: 'Drop one adult onto another to start a family.' };
       return { error: 'This building is complete.' };
     }
     if (target.puzzleId) {
@@ -553,13 +592,13 @@ export function startGameplay(world) {
           : { job: puzzle.job, points: target.interactionPoints, label: puzzle.dropLabel };
       }
       if (target.id === camp.id) {
-        if (state.abilities.heal) return { error: 'Campfire study is complete. Use a Research Hut for further Knowledge.' };
-        return { job: 'research', points: camp.interactionPoints };
+        return { error: 'Assign an adult to a completed Research Hut to earn Tech Points.' };
       }
       return { error: 'This landmark has been restored.' };
     }
     if (kind === 'crop') {
-      if (!state.abilities.farm) return { error: 'Learn Farming in Research first.' };
+      if (!state.abilities.farm) return { error: 'Unlock Farming II in Research first.' };
+      if (!canWorkGarden(state)) return { error: 'Restore the garden before working the crop plots.' };
       if (reservedHaul(target.id)) return { error: 'This harvest is on its way to storage.' };
       if (target.growthAt > state.time.seconds) return { error: 'This plot is growing. Tend or harvest it when it is ready.' };
       const nextCrop = target.stage === 0 ? (target.plannedCrop || target.cropType) : target.cropType;
@@ -578,8 +617,15 @@ export function startGameplay(world) {
     }
     if (interaction.type === 'fish') return fishPlan(target, interaction.positions);
     if (interaction.type !== 'inspect') {
-      if (world.state.objects[target.id]?.state === 'gone' || world.state.objects[target.id]?.amount === 0) return { error: 'This source is empty.' };
+      const source = state.objects[target.id];
+      if (target.type === 'mushroom' && (source.state === 'gone' || source.expiresAt <= state.time.seconds
+        || continuingJob === 'gather' && villager.work?.mushroomAppearedAt !== source.appearedAt)) {
+        return { error: 'This mushroom has disappeared.' };
+      }
+      if (source?.state === 'gone' || source?.amount === 0) return { error: 'This source is empty.' };
       if (interaction.counter && availableSupply(target.id) === 0) return { error: 'The remaining supplies are being hauled.' };
+      if (target.type === 'mushroom') return { job: 'gather', points: mapFacingTile(target.tile), counter: 'food',
+        label: source.variant === 'red' ? 'Pick Red Mushroom' : 'Pick Brown Mushroom' };
       return { job: interaction.type, points: interaction.positions, counter: interaction.counter };
     }
     return { points: interaction.positions };
@@ -594,14 +640,16 @@ export function startGameplay(world) {
       building: state.buildings, villager: state.villagers, collectible: state.activeCollectibles,
       crop: state.crops, grave: state.graves, wildlife: state.wildlife,
     };
-    const found = ref.kind === 'object' ? world.objects.get(ref.id) : lookup[ref.kind]?.find(target => target.id === ref.id);
+    const found = ref.kind === 'object' ? world.objects.get(ref.id)
+      : ref.kind === 'encounter' ? (state.islandEvents.encounter?.id === ref.id ? state.islandEvents.encounter : null)
+        : lookup[ref.kind]?.find(target => target.id === ref.id);
     return found && { ...found, kind: ref.kind };
   }
 
   function assignmentIssue(villager, action) {
     if (action.error) return action.error;
     if (villager.lifeStage === 'baby' || (villager.lifeStage === 'child'
-      && action.job && !['gather', 'collect', 'fish', 'mourn', 'rest_at_home'].includes(action.job))) return 'This villager is too young for that job.';
+      && action.job && !['gather', 'collect', 'fish', 'mourn', 'rest_at_home', 'inspect_encounter'].includes(action.job))) return 'This villager is too young for that job.';
     if (villager.carryingBaby && action.job && action.job !== 'rest_at_home' && !survival.newbornJobs.has(action.job)) return 'This caregiver can only do light work while carrying a newborn.';
     if (action.job && (villager.needs.health < 30 || illnessSeverity(villager) === 'critical')) return 'This villager needs care before working.';
     if (action.job === 'heal' && (villager.illness || villager.needs.health < 65)) return 'Choose a healthy adult to provide treatment.';
@@ -612,13 +660,15 @@ export function startGameplay(world) {
     const target = getTarget(ref);
     if (!target) return { issue: ref.kind === 'collectible' && ref.id.startsWith('preview_')
       ? 'This find is a developer preview.' : 'That target is no longer available.' };
-    const storage = target.kind === 'building' && target.type === 'food_storage' && target.state === 'completed';
+    const storage = target.kind === 'building' && isStorage(target);
     if (villager.work?.phase === 'deliver' && (target.id === camp.id || storage)) {
       const points = storage ? buildingPoints(target) : camp.interactionPoints;
       return { target, delivery: true, action: { points, label: 'Deliver Supplies', icon: 'icon_done' } };
     }
     const action = plan(target, villager, continuingJob);
-    return { target, action, issue: assignmentIssue(villager, action) };
+    const counter = action.job === 'farm' && target.stage < 3 ? null : action.counter;
+    return { target, action, issue: assignmentIssue(villager, action) || (counter && resources.space(counter) === 0
+      ? `${counter[0].toUpperCase() + counter.slice(1)} storage is full.` : null) };
   }
 
   function actionFeedback(action) {
@@ -647,9 +697,11 @@ export function startGameplay(world) {
     villager.work = action.job ? {
       ref, job: action.job, phase: 'approach', counter: action.counter, animation: action.animation,
       manual: remember, walkLabel: travelLabel(target),
-      workLabel: action.job === 'family' ? action.label : target.type === 'berry_bush' ? 'Gathering berries' : labels[action.job],
+      workLabel: action.job === 'family' || target.type === 'mushroom' ? action.label
+        : target.type === 'berry_bush' ? 'Gathering berries' : target.type === 'palm_tree' ? 'Gathering coconuts' : labels[action.job],
     } : null;
-    const repeatable = reusableJobs.has(action.job) && (!target.puzzleId || target.id === camp.id && action.job === 'research');
+    if (target.type === 'mushroom' && villager.work) villager.work.mushroomAppearedAt = state.objects[target.id].appearedAt;
+    const repeatable = reusableJobs.has(action.job) && !target.puzzleId && target.type !== 'mushroom';
     const routine = repeatable ? { ref, job: action.job, counter: action.counter } : null;
     if (remember) {
       villager.preferredJob = villager.workPreference === 'rest' ? null : routine;
@@ -751,6 +803,7 @@ export function startGameplay(world) {
     land(villager, landing);
     if (delivery) {
       villager.work = work;
+      villager.appearance.heldObject = holding[work.counter];
       deliver(villager);
       return null;
     }
@@ -843,6 +896,10 @@ export function startGameplay(world) {
   }
 
   function prepareMovement(villager) {
+    if (villager.snakeFlee) {
+      if (!walkable(world.collision, villager.route[0])) clearRoute(villager);
+      return;
+    }
     const { work, currentTask } = villager;
     const blocked = !walkable(world.collision, villager.route[0]);
     let approach;
@@ -1015,16 +1072,22 @@ export function startGameplay(world) {
     return false;
   }
 
-  function spawnChild(villager, partner, planned = false) {
+  function childGenetics(villager, partnerGenetics, seed) {
+    return inheritVillagerGenetics(initializeVillagerGenetics(villager), partnerGenetics, seed);
+  }
+
+  function spawnChild(villager, partner, { planned = false, genetics, rememberedParent, partnerId = partner?.id } = {}) {
     const index = clock.nextVillager++;
     const { name, direction, ...appearance } = assets.generateVillager(8100 + index, { stage: 'baby' });
+    genetics ??= childGenetics(villager, partner ? initializeVillagerGenetics(partner) : rememberedParent?.genetics, 8100 + index);
+    Object.assign(appearance, inheritedAppearance(genetics));
     const id = `villager_${String(index).padStart(3, '0')}`;
     const homePoints = state.buildings.filter(site => site.type === 'family_house' && site.state === 'completed').flatMap(buildingPoints);
     const nursery = findRoute(world.collision, villagerNavigationTile(world, villager), homePoints)?.target || villager.tile;
     const tile = { ...villagerNavigationTile(world, villager) };
-    const parents = [villager.id, partner?.id].filter(Boolean);
+    const parents = [villager.id, partnerId].filter(Boolean);
     const newborn = {
-      id, name, age: 0, lifeStage: 'baby', sex: index % 2 ? 'female' : 'male', appearance, direction, animation: 'idle',
+      id, name, age: 0, lifeStage: 'baby', sex: index % 2 ? 'female' : 'male', appearance, genetics, direction, animation: 'idle',
       tile, position: tileToWorld(tile, tileSize), currentTask: null, route: [], preferredJob: null,
       needs: { hunger: 90, energy: 100, health: 100 }, skills: {}, relationships: { parents },
       stageSince: state.time.seconds, stageAge: 0, development: 'carried', caregiverId: villager.id,
@@ -1035,20 +1098,20 @@ export function startGameplay(world) {
     initializeVillagerProgress(newborn);
     for (const parent of [villager, partner].filter(Boolean)) {
       (parent.relationships.children ??= []).push(id);
-      if (planned) parent.familyAfter = state.time.seconds + survival.familyCooldown;
+      if (planned) parent.familyAfter = state.time.seconds + survival.familyCooldown * (technologyEffects(state, 'fertility').familyCooldown ?? 1);
       parent.reaction = { icon: 'love', expression: 'happy', until: state.time.seconds + 3 };
     }
     updateCaregivers();
     story.birthCount = (story.birthCount || 0) + 1;
-    announce(`${villager.name} and ${partner.name} welcomed ${name}.`);
-    emitEvent('birth', { baby: newborn, parents: [villager, partner] });
+    announce(partner ? `${villager.name} and ${partner.name} welcomed ${name}.` : `${villager.name} welcomed ${name}.`);
+    emitEvent('birth', { baby: newborn, parents: [villager, partner].filter(Boolean) });
     return newborn;
   }
 
   function deepenBond(a, b) {
     if (familyIssue(a, b) || a.relationships.partner === b.id) return false;
     const saved = a.relationships.bonds?.[b.id];
-    if (saved?.after > state.time.seconds || saved?.points >= survival.familiarityReady) return false;
+    if (saved?.after > state.time.seconds || saved?.points >= familyReadiness(state)) return false;
     const bond = { points: (saved?.points || 0) + 1, after: state.time.seconds + survival.familiarityCooldown };
     (a.relationships.bonds ??= {})[b.id] = { ...bond };
     (b.relationships.bonds ??= {})[a.id] = { ...bond };
@@ -1068,10 +1131,14 @@ export function startGameplay(world) {
       partner.relationships.partner = villager.id;
       for (const parent of [villager, partner]) parent.reaction = { icon: 'love', expression: 'happy', until: state.time.seconds + 3 };
       announce(`${villager.name} and ${partner.name} became partners.`);
+      world.onSound?.('village/partner_bond', villager.position);
       revision++;
     } else if (label === 'Plan a Baby') {
       const [mother, otherParent] = villager.sex === 'female' ? [villager, partner] : [partner, villager];
-      mother.pregnancy = { partnerId: otherParent.id, startedAt: state.time.seconds, dueAt: state.time.seconds + survival.pregnancySeconds };
+      const startedAt = state.time.seconds;
+      const seed = Math.round(startedAt * 1000) + Math.imul(mother.appearance.seed, 31) + Math.imul(otherParent.appearance.seed, 131);
+      const genetics = childGenetics(mother, initializeVillagerGenetics(otherParent), seed);
+      mother.pregnancy = { partnerId: otherParent.id, startedAt, dueAt: startedAt + survival.pregnancySeconds, genetics };
       announce(`${mother.name} is expecting a baby.`);
       emitEvent('pregnancy', { villager: mother });
     }
@@ -1105,11 +1172,45 @@ export function startGameplay(world) {
     };
     initializeVillagerQuirks(settler);
     initializeVillagerProgress(settler);
+    initializeVillagerGenetics(settler);
     state.villagers.push(settler);
     clock.nextSettlerAt = state.time.seconds + survival.settlerCooldown;
     announce(name + ' arrived on the beach and joined the village.');
     emitEvent('settler', { villager: settler });
     return null;
+  }
+
+  function availableGuardian() {
+    return state.villagers.find(member => ['adult', 'elder'].includes(member.lifeStage)
+      && member.needs.health >= 65 && !member.illness && !member.carryingBaby && member.id !== world.heldVillager);
+  }
+
+  function arrivalIssue(item) {
+    const reserved = state.villagers.filter(member => member.pregnancy).length;
+    if (state.villagers.length + reserved >= state.world.populationCapacity) return 'Build a home to make room for them.';
+    if (item.lifeStage === 'baby' && !availableGuardian()) return 'A healthy adult needs to be free to carry the baby.';
+    return null;
+  }
+
+  function welcomeSurvivor(item) {
+    const { name, direction, ...appearance } = assets.generateVillager(item.seed, { stage: item.lifeStage });
+    const stageAge = { baby: 0, child: 8, adult: 23, elder: 66 }[item.lifeStage];
+    const guardian = item.lifeStage === 'baby' ? availableGuardian() : null;
+    const tile = guardian ? villagerNavigationTile(world, guardian) : item.tile;
+    const survivor = {
+      id: `villager_${String(clock.nextVillager++).padStart(3, '0')}`, name, direction, appearance, sex: item.sex,
+      lifeStage: item.lifeStage, age: stageAge, stageAge, stageSince: state.time.seconds, founder: false,
+      tile: { ...tile }, position: tileToWorld(tile, tileSize), route: [], currentTask: null, preferredJob: null,
+      animation: 'idle', relationships: guardian ? { guardian: guardian.id } : {}, skills: item.lifeStage === 'elder' ? { research: 5 } : {},
+      needs: { hunger: 72, energy: 65, health: 90 },
+    };
+    if (guardian) Object.assign(survivor, { development: 'carried', caregiverId: guardian.id, nursery: { ...guardian.tile } });
+    initializeVillagerQuirks(survivor);
+    initializeVillagerProgress(survivor);
+    initializeVillagerGenetics(survivor);
+    state.villagers.push(survivor);
+    updateCaregivers();
+    return survivor;
   }
 
   function collect(villager, target) {
@@ -1153,7 +1254,8 @@ export function startGameplay(world) {
       if (item.claimed || item.discoveries < item.goal) continue;
       state.collectionRewards[item.category] = true;
       resources.add('knowledge', economy.collectionReward);
-      announce(`Collection complete. Earned ${economy.collectionReward} Knowledge.`);
+      announce(`Collection complete. Earned ${economy.collectionReward} Tech Points.`);
+      world.onSound?.('village/collection_complete');
     }
   }
 
@@ -1182,7 +1284,7 @@ export function startGameplay(world) {
     const first = state.villagers.find(member => member.id === firstId);
     const second = state.villagers.find(member => member.id === secondId);
     if (!site || !first || !second || first === second || second.lifeStage === 'baby') return 'Choose two eligible villagers at a completed building.';
-    const prompt = school ? lessonIssue(first, second, skill) : !state.abilities.heal ? 'Learn Healing in Research first.'
+    const prompt = school ? lessonIssue(first, second, skill) : !state.abilities.heal ? 'Unlock Medicine II in Research first.'
       : !second.illness && second.needs.health >= 75 ? 'Choose a sick or injured patient.' : null;
     if (prompt) return prompt;
     if (!['adult', 'elder'].includes(first.lifeStage) || first.illness || first.needs.health < 65 || first.carryingBaby
@@ -1257,6 +1359,7 @@ export function startGameplay(world) {
       (partner.mentoredXp ??= {})[work.skill] = (partner.mentoredXp[work.skill] || 0) + 1;
       partner.lessonAfter = state.time.seconds + economy.lessonCooldown;
       villager.needs.energy = Math.max(0, villager.needs.energy - tuning.cycleEnergy);
+      world.onSound?.('jobs/lesson_complete', villager.position);
       stop(villager);
       stop(partner);
       if (!story.firstLesson) {
@@ -1268,9 +1371,7 @@ export function startGameplay(world) {
   }
 
   function deliveryPoints() {
-    return [...camp.interactionPoints, ...state.buildings
-      .filter(site => site.type === 'food_storage' && site.state === 'completed')
-      .flatMap(buildingPoints)];
+    return [...camp.interactionPoints, ...state.buildings.filter(isStorage).flatMap(buildingPoints)];
   }
 
   function reservedHaul(id) {
@@ -1295,6 +1396,7 @@ export function startGameplay(world) {
       if (crop?.stage !== 3 || reservedHaul(work.ref.id)) return 0;
       const isBerry = crop.cropType === 'berry';
       const base = (isBerry ? BALANCE_CONFIG.berries.farmedBerryYield : capacity + economy.crops[crop.cropType].yield)
+        + (isBerry ? 0 : technologyEffects(state, 'farming').cropBonus ?? 0)
         + (crop.tendingBonus || 0)
         + (nearbyBuilding(state, 'farm_building', crop.tile, economy.farmRange) ? (isBerry ? 1 : economy.farmYield) : 0);
       let eventMult = 1;
@@ -1313,13 +1415,22 @@ export function startGameplay(world) {
       const scaled = scale === 1 ? base : Math.max(1, scaleDrop(base, scale, seed));
       return Math.min(scaled, fishAvailable(target));
     }
-    const raw = Math.min(capacity, availableSupply(work.ref.id));
+    const object = world.objects.get(work.ref.id);
+    const supply = availableSupply(work.ref.id);
+    if (object?.type === 'mushroom') return supply;
+    const bonus = object?.type === 'palm_tree' ? BALANCE_CONFIG.foraging.coconuts.haulBonus : 0;
+    const raw = Math.min(capacity + bonus, supply);
     return raw;
   }
 
   function finishWork(villager, target) {
     const { work } = villager;
     const job = work.job;
+    if (job === 'inspect_encounter') {
+      villager.work = null;
+      emitEvent('island_encounter', { id: target.id, villagerId: villager.id });
+      return;
+    }
     const extraEffort = Number(Boolean(villager.pregnancy)) + Number(villager.lifeStage === 'elder' && survival.heavyWork.has(job)) * 2;
     villager.needs.energy = Math.max(0, villager.needs.energy - tuning.cycleEnergy - extraEffort);
     track(villager, `Completed cycles · ${job}`);
@@ -1330,20 +1441,25 @@ export function startGameplay(world) {
       track(villager, 'Construction stages');
       awardWork(villager, job);
       if (continues) {
+        world.onSound?.('jobs/build_stage', villager.position);
         work.phase = 'approach';
         return;
       }
     } else if (job === 'research') {
-      const knowledge = (target.kind === 'building' ? 3 : 2) + jobSkill(villager, job).rank.knowledge;
+      const credit = (villager.researchRemainder || 0) + Math.round(researchRate(state, jobSkill(villager, job).rank) * 100);
+      const knowledge = Math.floor(credit / 100);
+      villager.researchRemainder = credit % 100;
       resources.add('knowledge', knowledge);
       track(villager, 'Knowledge produced', knowledge);
       awardWork(villager, job);
+      emitEvent('research_output', { amount: knowledge, villager });
     } else if (job === 'heal') {
       const patient = state.villagers.find(member => member.id === target.id);
       if (patient) {
         const health = patient.needs.health;
         const clinic = state.buildings.find(site => site.id === work.clinicId && site.state === 'completed');
-        const treatment = treatmentEffects(jobSkill(villager, job).rank.treatment + (clinic ? survival.healingHutPower : 0));
+        const treatment = treatmentEffects(jobSkill(villager, job).rank.treatment + (clinic ? survival.healingHutPower : 0)
+          + (technologyEffects(state, 'medicine').treatmentPower ?? 0));
         const illness = patient.illness;
         if (illness) illness.burden = Math.max(0, illness.burden - treatment.relief);
         patient.needs.health = Math.min(100, health + treatment.recovery);
@@ -1351,6 +1467,7 @@ export function startGameplay(world) {
         const cured = illness?.burden === 0;
         if (cured) {
           startRecovery(patient);
+          world.onSound?.('village/recovered', patient.position);
           if (clinic) patient.recoveryClinicId = clinic.id;
           story.firstCureDone = true;
           patient.reaction = { icon: 'happy', until: state.time.seconds + 1.8 };
@@ -1379,6 +1496,7 @@ export function startGameplay(world) {
         }
         villager.reaction = { icon: 'love', until: state.time.seconds + 1.8 };
         announce(`${villager.name} laid island blossoms at ${grave.name}'s memorial.`);
+        world.onSound?.('village/memorial_flowers', villager.position);
       }
     } else if (job === 'family') planFamily(villager, target, work.workLabel);
     else if (job === 'collect') collect(villager, target);
@@ -1388,7 +1506,7 @@ export function startGameplay(world) {
         const animal = state.wildlife[idx];
         const asset = assets.registry.get(animal.assetId);
         const cfg = BALANCE_CONFIG.animals.huntable[asset?.key];
-        if (cfg) {
+        if (cfg && moveVillager(world, villager, deliveryPoints())) {
           state.wildlife.splice(idx, 1);
           state.animalEcology.wildPool[asset.key] = Math.max(0, (state.animalEcology.wildPool[asset.key] ?? 1) - 1);
           state.animalEcology.hunted[asset.key] = (state.animalEcology.hunted[asset.key] || 0) + 1;
@@ -1396,15 +1514,12 @@ export function startGameplay(world) {
           if (state.animalEcology.wildPool[asset.key] === 0) {
             announce(`All wild ${cfg.label.toLowerCase()}s are gone! Breed them inside an Animal Pen to prevent extinction.`);
           }
-          if (moveVillager(world, villager, deliveryPoints())) {
-            work.counter = 'food';
-            work.phase = 'deliver';
-            work.haul = foodDrop;
-            track(villager, 'Supplies loaded', foodDrop);
-            villager.appearance.heldObject = holding.food;
-            return;
-          }
-          resources.add('food', foodDrop);
+          work.counter = 'food';
+          work.phase = 'deliver';
+          work.haul = foodDrop;
+          track(villager, 'Supplies loaded', foodDrop);
+          villager.appearance.heldObject = holding.food;
+          return;
         }
       }
     } else if (job === 'farm' && target.stage < 3) {
@@ -1438,21 +1553,34 @@ export function startGameplay(world) {
         if (state.fishingDaily.day !== state.time.day) {
           state.fishingDaily = { day: state.time.day, attempts: 0 };
         }
-        const attempt = state.fishingDaily.attempts;
+        const previous = state.fishingPressure[target.id];
+        const attempt = previous?.day === state.time.day ? Math.max(0, previous.attempts
+          - Math.floor((state.time.seconds - previous.at) / BALANCE_CONFIG.fishing.pressureRecovery)) : 0;
         const chance = dailyFishingChance(attempt, state);
-        state.fishingDaily.attempts = attempt + 1;
-        // First cast of the day always checks against full base chance; subsequent casts decay monotonically.
-        const roll = attempt === 0 ? 0 : seededRoll(state.time.day * 977 + attempt * 131 + 19);
+        state.fishingDaily.attempts++;
+        state.fishingPressure[target.id] = { day: state.time.day, at: state.time.seconds, attempts: attempt + 1 };
+        const water = target.waterTarget || buildingPoints(target).find(point => point.x === villager.tile.x && point.y === villager.tile.y)?.waterTarget;
+        const seed = state.time.day * 977 + state.fishingDaily.attempts * 131 + (water?.x || 0) * 31 + (water?.y || 0);
+        const roll = attempt === 0 ? 0 : seededRoll(seed);
         if (roll > chance) {
           villager.reaction = { icon: 'question', until: state.time.seconds + 1.1 };
           villager.activity = 'No fish bit (waters wary today)';
           villager.work = null;
           return;
         }
+        if (map.waterBodyGrid[water?.y]?.[water?.x] === 'ocean_001'
+          && seededRoll(seed + 911) < BALANCE_CONFIG.fishing.coastalCrabChance) {
+          work.catchKind = 'crab';
+          work.foodBonus = Math.max(1, scaleDrop(BALANCE_CONFIG.fishing.coastalCrabBonus, difficultyScale(state), seed));
+          villager.reaction = { icon: 'happy', expression: 'surprised', until: state.time.seconds + 1.3 };
+        }
+        world.onSound?.('jobs/fishing_bite', villager.position);
       }
       const counter = work.counter || 'food';
-      const quantity = haulSize(villager);
+      const haul = haulSize(villager);
+      const quantity = job === 'farm' || target.type === 'mushroom' ? haul : Math.min(haul, resources.space(counter));
       if (quantity > 0 && moveVillager(world, villager, deliveryPoints())) {
+        if (job === 'fish') world.onSound?.('jobs/fishing_catch', villager.position);
         work.counter = counter;
         work.phase = 'deliver';
         work.haul = quantity;
@@ -1466,61 +1594,76 @@ export function startGameplay(world) {
 
   function deliver(villager) {
     const { work } = villager;
+    const source = state.objects[work.ref.id];
+    const crop = work.job === 'farm' ? state.crops.find(item => item.id === work.ref.id) : null;
+    const fish = work.job === 'fish' ? getTarget(work.ref) : null;
+    const size = work.haul ?? 0;
+    const quantity = Math.min(size, source?.amount ?? size,
+      work.job === 'farm' && crop?.stage !== 3 ? 0 : size,
+      work.job === 'fish' ? (fish ? fishingStock(fish) : 0) : size);
+    const object = world.objects.get(work.ref.id);
+    const dropScale = difficultyScale(state);
+    // Keep a waiting haul's yield stable when the worker retries on a later tick.
+    work.deliverySeed ??= Math.floor(state.time.seconds * 11);
+    const gathered = quantity > 0 && work.job === 'gather' && object?.type !== 'mushroom' && dropScale !== 1
+      ? Math.max(1, scaleDrop(quantity, dropScale, work.deliverySeed + quantity * 7)) : quantity;
+    const delivered = gathered > 0 ? gathered + (work.foodBonus || 0) : 0;
+    if (delivered > resources.space(work.counter)) {
+      villager.activity = `Waiting for ${work.counter} storage`;
+      if (work.manual && !work.waitingForSpace) announce(`${villager.name} is holding supplies until there is room in storage.`);
+      work.waitingForSpace = true;
+      return;
+    }
     villager.work = null;
     villager.appearance.heldObject = 'none';
-    const source = state.objects[work.ref.id];
-    let quantity = work.haul ?? 0;
-    if (work.job === 'farm') {
-      const crop = state.crops.find(item => item.id === work.ref.id);
-      if (crop?.stage !== 3) quantity = 0;
-      if (quantity) {
-        if (crop.cropType === 'berry' && (!crop.plannedCrop || crop.plannedCrop === 'berry')) {
-          crop.stage = 1;
-          crop.berryEstablished = true;
-          crop.growthAt = state.time.seconds + economy.crops.berry.growth[0];
-        } else {
-          crop.stage = 0;
-          delete crop.berryEstablished;
-        }
+    if (quantity <= 0) return;
+    if (crop) {
+      if (crop.cropType === 'berry' && (!crop.plannedCrop || crop.plannedCrop === 'berry')) {
+        crop.stage = 1;
+        crop.berryEstablished = true;
+        crop.growthAt = state.time.seconds + economy.crops.berry.growth[0];
+      } else {
+        crop.stage = 0;
+        delete crop.berryEstablished;
       }
     }
-    if (work.job === 'fish') {
-      const target = getTarget(work.ref);
-      if (!target) return;
-      const rules = fishingRules(target);
-      const stock = state.fishingStocks[target.id];
-      const current = stock && stock.readyAt > state.time.seconds ? stock.remaining : rules.capacity;
-      quantity = Math.min(quantity, current);
-      state.fishingStocks[target.id] = {
-        remaining: current - quantity, readyAt: stock?.readyAt > state.time.seconds ? stock.readyAt : state.time.seconds + rules.recovery,
+    if (fish) {
+      const stock = state.fishingStocks[fish.id];
+      state.fishingStocks[fish.id] = {
+        remaining: fishingStock(fish) - quantity,
+        readyAt: stock?.readyAt > state.time.seconds ? stock.readyAt : state.time.seconds + fishingRules(fish).recovery,
       };
     }
     if (Number.isFinite(source?.amount)) {
-      quantity = Math.min(source.amount, quantity);
       source.amount -= quantity;
-      const object = world.objects.get(work.ref.id);
       const scale = difficultyScale(state);
       const daySec = CLOCK_CONFIG.dayLengthSeconds;
       if (object.type === 'berry_bush') {
-        const seedChance = scaleChance(BALANCE_CONFIG.berries.wildSeedChancePerHaul, scale, 0.1, 0.95);
-        const seedRoll = seededRoll(Math.floor(state.time.seconds * 13) + source.amount * 31 + 7);
+        const policy = BALANCE_CONFIG.foraging.berries;
         if (source.amount === 0) {
-          source.state = 'gone';
-          source.depleted = true;
-          delete source.regrowAt;
-          if (BALANCE_CONFIG.berries.wildGuaranteedSeedOnDeplete) {
+          source.state = 'empty';
+          source.regrowAt = state.time.seconds + policy.emptyDelay;
+          if (!source.seedDropped) {
+            source.seedDropped = true;
             state.world.berrySeeds = (state.world.berrySeeds || 0) + 1;
-            announce('A wild berry bush ran dry and disappeared, dropping 1 Berry Seed for farming!');
+            announce('A berry bush is depleted. It will recover slowly and left a Berry Seed.');
           }
-          refreshCollision();
         } else {
           source.state = 'partial';
-          if (seedRoll < seedChance) {
-            state.world.berrySeeds = (state.world.berrySeeds || 0) + 1;
-          }
+          source.regrowAt ??= state.time.seconds + policy.interval;
         }
+      } else if (object.type === 'palm_tree') {
+        const policy = BALANCE_CONFIG.foraging.coconuts;
+        if (source.amount === 0) {
+          source.art = object.assetId + '_bare';
+          source.regrowAt = state.time.seconds + policy.emptyDelay;
+        } else source.regrowAt ??= state.time.seconds + policy.interval;
+      } else if (object.type === 'mushroom' || object.type === 'coconut') {
+        source.state = 'gone';
+        delete source.regrowAt;
       } else if (object.type === 'tree' || object.type === 'harvestable_rock') {
         if (!source.amount) {
+          if (object.type === 'tree') world.onSound?.('jobs/tree_fall', object.anchor);
           source.state = 'gone';
           source.depleted = true;
           const isTreeRespawn = world.respawnSites?.trees?.has(object.id);
@@ -1543,15 +1686,16 @@ export function startGameplay(world) {
         source.regrowAt ??= state.time.seconds + regrowSec;
       }
     }
-    if (quantity <= 0) return;
-    const dropScale = difficultyScale(state);
-    const delivered = (work.job === 'gather' && dropScale !== 1)
-      ? Math.max(1, scaleDrop(quantity, dropScale, Math.floor(state.time.seconds * 11) + quantity * 7))
-      : quantity;
     resources.add(work.counter, delivered);
+    if (object?.type === 'mushroom' || work.catchKind === 'crab') {
+      villager.reaction = { icon: 'happy', expression: source?.variant === 'red' || work.catchKind === 'crab' ? 'surprised' : 'happy',
+        until: state.time.seconds + 2 };
+      emitEvent('food_bonus', { amount: delivered, kind: work.catchKind || source.variant, villager });
+    }
+    world.onSound?.('movement/deliver_' + work.counter, villager.position);
     if (!work.xpAwarded) awardWork(villager, work.job);
     track(villager, 'Delivery trips');
-    track(villager, `Delivered · ${work.counter}`, quantity);
+    track(villager, `Delivered · ${work.counter}`, delivered);
     if (['farm', 'fish'].includes(work.job) && !story[`first_${work.job}_delivery`]) {
       story[`first_${work.job}_delivery`] = true;
       announce(work.job === 'farm' ? 'The first harvest reached storage.' : 'The first catch reached storage.');
@@ -1566,10 +1710,15 @@ export function startGameplay(world) {
     if (routine.counter === 'food' || ['farm', 'fish'].includes(routine.job)) return foodSecurity(state).reserve < 1;
     if (routine.counter === 'wood') return resources.get('wood') < tuning.woodFloor + 5;
     if (routine.counter === 'stone') return resources.get('stone') < tuning.stoneFloor + 5;
-    return routine.job === 'research' && resources.get('knowledge') < tuning.knowledgeFloor;
+    return routine.job === 'research' && resources.get('knowledge') < researchGoal(state);
   }
 
   function resumeJob(villager, preference) {
+    if (preference.job !== 'farm' && preference.counter && resources.space(preference.counter) === 0) {
+      villager.activity = `Waiting for ${preference.counter} storage`;
+      villager.retryAt = state.time.seconds + tuning.retrySeconds;
+      return;
+    }
     const returningToBerries = world.objects.get(preference.ref.id)?.type === 'berry_bush';
     const search = returningToBerries ? 'Looking for ripe berries' : preference.counter === 'food' ? 'Looking for food' : 'Waiting for work';
     if (!assign(villager, preference.ref, false)) {
@@ -1577,7 +1726,7 @@ export function startGameplay(world) {
       return;
     }
     if (preference.counter && preference.ref.kind === 'object' && preference.job !== 'fish') {
-      const candidates = (sources.get(preference.job) || []).filter(object => availableSupply(object.id) > 0
+      const candidates = (sources.get(preference.job) || []).filter(object => object.type !== 'mushroom' && availableSupply(object.id) > 0
         && state.objects[object.id].amount > 0 && describeInteraction(object, assets).counter === preference.counter);
       const rank = object => distance(villager.tile, object.tile) + (returningToBerries && object.type !== 'berry_bush' ? 8 : 0)
         + (state.villagers.some(member => member !== villager && member.work?.ref.id === object.id) ? 4 : 0);
@@ -1596,11 +1745,8 @@ export function startGameplay(world) {
       ...state.buildings.filter(site => site.type === 'fishing_dock' && site.state === 'completed').map(site => ({ kind: 'building', id: site.id })),
     ]
       : preference.job === 'farm' ? state.crops.map(target => ({ kind: 'crop', id: target.id }))
-        : preference.job === 'research' ? [
-          ...state.buildings.filter(site => site.type === 'research_hut' && site.state === 'completed')
-            .map(target => ({ kind: 'building', id: target.id })),
-          ...(!state.abilities.heal ? [{ kind: 'object', id: camp.id }] : []),
-        ] : [];
+        : preference.job === 'research' ? state.buildings.filter(site => site.type === 'research_hut' && site.state === 'completed')
+          .map(target => ({ kind: 'building', id: target.id })) : [];
     alternatives.sort((a, b) => distance(villager.tile, getTarget(a).tile || getTarget(a).standPosition)
       - distance(villager.tile, getTarget(b).tile || getTarget(b).standPosition));
     for (const ref of alternatives) {
@@ -1609,6 +1755,7 @@ export function startGameplay(world) {
         return;
       }
     }
+    if (preference.job === 'farm' && chooseChore(villager)) return;
     if (!villager.preferredJob) villager.routine = null;
     villager.activity = returningToBerries ? 'Waiting for a reachable berry bush'
       : preference.counter === 'food' ? 'No reachable food source right now'
@@ -1623,7 +1770,7 @@ export function startGameplay(world) {
     work.phase = 'work';
     work.repaths = 0;
     work.remaining = work.job === 'heal' ? survival.treatmentSeconds : work.job === 'family' ? survival.togetherSeconds
-      : work.job === 'collect' ? 0.62 : work.job === 'mourn'
+      : ['collect', 'inspect_encounter'].includes(work.job) ? 0.62 : work.job === 'mourn'
       ? STORY_CONFIG.mournWorkSec
       : work.job === 'hunt' ? BALANCE_CONFIG.animals.huntWorkSeconds
       : tuning.cycleSeconds * (jobSkill(villager, work.job)?.rank.workTime ?? 1)
@@ -1636,6 +1783,9 @@ export function startGameplay(world) {
     const severity = illnessSeverity(villager);
     const target = getTarget(work.ref);
     const siteTile = target?.tile || target?.standPosition;
+    if (target?.type === 'palm_tree') work.remaining *= BALANCE_CONFIG.foraging.coconuts.workTime;
+    if (target?.type === 'mushroom') work.remaining *= BALANCE_CONFIG.foraging.mushrooms.workTime;
+    if (target?.puzzleId === 'open_waterfall_passage') work.remaining *= technologyEffects(state, 'science').waterfallTime ?? 1;
     if (work.job === 'farm' && target?.kind === 'crop' && nearbyBuilding(state, 'farm_building', siteTile, economy.farmRange)) {
       work.remaining *= economy.farmTime;
     }
@@ -1670,11 +1820,12 @@ export function startGameplay(world) {
     const focus = villager.workPreference === 'auto' ? null : villager.workPreference;
     const allows = skill => !focus || focus === skill;
     const { status: foodStatus } = foodSecurity(state);
-    const criticalFood = foodStatus === 'critical';
+    const criticalFood = foodIsUrgent(foodStatus);
     const employed = job => state.villagers.filter(member => member.id !== villager.id
       && member.work?.job === job && !(member.holdStillUntil > state.time.seconds)).length;
     const occupied = id => state.villagers.some(member => member.work?.ref.id === id);
     const targetTile = target => target.tile || target.standPosition;
+    const depots = deliveryPoints();
     function defersToSpecialist(target, job, skill, rank) {
       if (focus || criticalFood && ['gather', 'farm', 'fish'].includes(job)) return false;
       const tile = targetTile(target);
@@ -1690,23 +1841,30 @@ export function startGameplay(world) {
     function tryTargets(kind, targets, job) {
       const skill = skillForJob(job);
       const rank = skillProgress(villager, skill).tier;
-      const score = target => distance(villager.tile, targetTile(target))
-        + (occupied(target.id) ? 5 : 0)
-        - (rank === 2 && ['gather', 'chop', 'mine'].includes(job)
-          ? Math.min(1.5, availableSupply(target.id) / 10) : 0);
+      const score = target => {
+        const tile = targetTile(target);
+        const travel = distance(villager.tile, tile);
+        const returnsFood = ['gather', 'fish'].includes(job) || job === 'farm' && target.stage === 3;
+        const depotDistance = returnsFood ? Math.min(...depots.map(point => distance(tile, point))) : 0;
+        const workPenalty = target.type === 'palm_tree' ? 2 : 0;
+        const yieldBonus = returnsFood ? Math.min(3, job === 'farm' ? economy.crops[target.cropType].yield / 3
+          : job === 'fish' ? fishingRules(target).bonus : availableSupply(target.id) / 4) : 0;
+        return travel + depotDistance * 0.35 + workPenalty - yieldBonus;
+      };
       return targets.filter(target => (job === 'build' && focus) || job === 'research' && kind === 'building' || !occupied(target.id))
         .sort((a, b) => score(a) - score(b))
         .some(target => !defersToSpecialist(target, job, skill, rank)
           && !assign(villager, { kind, id: target.id }, false));
     }
-    const resourceTargets = job => (sources.get(job) || []).filter(source => state.objects[source.id]?.state !== 'gone' && availableSupply(source.id) > 0);
+    const resourceTargets = job => (sources.get(job) || []).filter(source => source.type !== 'mushroom'
+      && state.objects[source.id]?.state !== 'gone' && availableSupply(source.id) > 0);
     const fishJob = () => state.abilities.fish && (tryTargets('building',
       state.buildings.filter(site => site.type === 'fishing_dock' && site.state === 'completed'), 'fish')
       || tryTargets('object', map.fishingSpots, 'fish'));
-    const foodJob = () => (adults && state.abilities.farm && tryTargets('crop', state.crops, 'farm'))
-      || (!criticalFood && fishJob())
-      || tryTargets('object', resourceTargets('gather'), 'gather')
-      || (criticalFood && fishJob());
+    const farmJob = mature => adults && state.abilities.farm && tryTargets('crop',
+      state.crops.filter(plot => (plot.stage === 3) === mature && !(plot.growthAt > state.time.seconds)), 'farm');
+    const foodJob = () => (resources.space('food') > 0 && (farmJob(true) || (!criticalFood && fishJob())
+      || tryTargets('object', resourceTargets('gather'), 'gather') || (criticalFood && fishJob()))) || farmJob(false);
     const foodWorkers = employed('gather') + employed('farm') + employed('fish');
     if (criticalFood && allows('gathering') && foodWorkers < 2 && foodJob()) return true;
     if (adults && allows('healing') && state.abilities.heal) {
@@ -1718,17 +1876,21 @@ export function startGameplay(world) {
       if (tryTargets('villager', patients, 'heal')) return true;
     }
     if (!criticalFood && allows('gathering') && foodWorkers < 1 && foodStatus === 'low' && foodJob()) return true;
-    if (!adults) return false;
+    if (!adults) {
+      if (focus !== 'gathering' || resources.space('food') <= 0) return false;
+      const mushrooms = (sources.get('gather') || []).filter(source => source.type === 'mushroom'
+        && state.objects[source.id].amount > 0 && distance(villager.tile, source.tile) <= BALANCE_CONFIG.foraging.mushrooms.childRange);
+      return tryTargets('object', mushrooms, 'gather') || foodJob();
+    }
     if (allows('building') && tryTargets('building', state.buildings.filter(site => site.state !== 'completed'), 'build')) return true;
     if (allows('gathering')) {
       if ((!employed('chop') || focus) && resources.get('wood') < tuning.woodFloor && tryTargets('object', resourceTargets('chop'), 'chop')) return true;
       if ((!employed('mine') || focus) && resources.get('stone') < tuning.stoneFloor && tryTargets('object', resourceTargets('mine'), 'mine')) return true;
       if (focus && foodJob()) return true;
     }
-    if (allows('research') && (!employed('research') || focus) && (focus || resources.get('knowledge') < tuning.knowledgeFloor)) {
+    if (allows('research') && (!employed('research') || focus) && (focus || resources.get('knowledge') < researchGoal(state))) {
       const huts = state.buildings.filter(site => site.type === 'research_hut' && site.state === 'completed');
       if (tryTargets('building', huts, 'research')) return true;
-      if (state.worldFlags.light_campfire && !state.abilities.heal && tryTargets('object', [camp], 'research')) return true;
     }
     return false;
   }
@@ -1866,17 +2028,46 @@ export function startGameplay(world) {
     }
   }
 
-  function reactToSnake(villager) {
+  function snakeCanReach(snake, villager) {
+    const from = snake.position;
+    const to = groundPosition(villager);
+    const samples = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / (tileSize / 4)));
+    for (let i = 0; i <= samples; i++) {
+      const point = { x: from.x + (to.x - from.x) * i / samples, y: from.y + (to.y - from.y) * i / samples };
+      if (!walkable(world.collision, worldToTile(point, tileSize))) return false;
+    }
+    return true;
+  }
+
+  function snakeBite(snake, villager, profile) {
     const now = state.time.seconds;
-    if (!villager.quirks.includes('snakeShy') || villager.lifeStage === 'baby' || villager.needs.health < 55
-      || villager.snakeAfter > now || villager.reaction?.until > now) return false;
+    if (villager.lifeStage === 'baby' || world.heldVillager === villager.id
+      || villager.snakeBiteProtection > now || !state.villagers.includes(villager)
+      || (villager.work?.job === 'rest_at_home' && !villager.route.length)
+      || !snakeCanReach(snake, villager)) return false;
+    const { needs } = villager;
+    needs.health = Math.max(Math.min(needs.health, profile.healthFloor), needs.health - profile.damage);
+    needs.energy = Math.max(0, needs.energy - profile.energy);
+    villager.snakeBiteProtection = now + profile.rearmSeconds;
+    villager.recoveryUntil = Math.max(villager.recoveryUntil || 0, now + profile.recoverySeconds);
+    if (needs.health <= 0) {
+      killVillager(villager, 'snake bite');
+      return true;
+    }
+    villager.reaction = { icon: 'danger', expression: 'worried', until: now + 2 };
+    delete villager.snakeAfter;
+    fleeSnake(villager, snake);
+    announce(`${villager.name} was bitten by a snake! Move them somewhere safe to recover.`);
+    return true;
+  }
+
+  function fleeSnake(villager, snake) {
+    const now = state.time.seconds;
     const origin = groundPosition(villager);
     const range = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-    const snake = state.wildlife.find(animal => animal.assetId === 'wildlife_snake'
-      && (animal.ecology?.opacity ?? 1) >= 0.65 && range(animal.position, origin) < 30);
-    if (!snake) return false;
+    const start = villagerNavigationTile(world, villager);
     const routes = neighbors.map(offset => {
-      let tile = villager.tile;
+      let tile = start;
       for (let i = 0; i < 3; i++) {
         const next = { x: tile.x + offset.x, y: tile.y + offset.y };
         if (!walkable(world.collision, next)) break;
@@ -1884,15 +2075,32 @@ export function startGameplay(world) {
       }
       return { tile, distance: range(tileToWorld(tile, tileSize), snake.position) };
     }).sort((a, b) => b.distance - a.distance);
-    villager.snakeAfter = now + 12;
-    if (!(routes[0].distance > range(origin, snake.position) + 12) || !moveVillager(world, villager, [routes[0].tile])) return false;
+    villager.snakeAfter = now + 4;
+    const destination = routes.find(candidate => candidate.distance > range(origin, snake.position) + 8);
+    if (!destination || !moveVillager(world, villager, [destination.tile])) return false;
     endConversation(villager);
     villager.leisure = null;
+    villager.resting = null;
+    if (villager.work?.phase === 'work' && !villager.work.serviceId) villager.work.phase = 'approach';
+    delete villager.holdStillUntil;
     villager.snakeFlee = true;
     villager.animation = 'run';
     villager.activity = 'Running from a snake';
-    villager.reaction = { icon: 'warn', until: now + 1.2 };
+    if (villager.reaction?.icon !== 'danger' || villager.reaction.until <= now) {
+      villager.reaction = { icon: 'warn', until: now + 1.2 };
+    }
     return true;
+  }
+
+  function reactToSnake(villager) {
+    if (villager.snakeAfter > state.time.seconds || villager.work?.job === 'rest_at_home' && !villager.route.length) return false;
+    const origin = groundPosition(villager);
+    const shy = villager.quirks.includes('snakeShy');
+    const snake = state.wildlife.find(animal => animal.assetId === 'wildlife_snake'
+      && !animal.ecology?.motion && !animal.ecology?.remove && (animal.ecology?.opacity ?? 1) >= 0.65
+      && Math.hypot(animal.position.x - origin.x, animal.position.y - origin.y) < (shy ? 34 : 25)
+      && (shy || animal.land?.state === 'ALERT' && animal.land.age >= 0.42) && snakeCanReach(animal, villager));
+    return !!snake && fleeSnake(villager, snake);
   }
 
   function recoverEnergy(villager, elapsed) {
@@ -1920,9 +2128,10 @@ export function startGameplay(world) {
     villager.animation = pending ? 'sit' : 'sleep';
     const { sheltered, destination } = villager.resting;
     const atRestSpot = sheltered && destination.x === villager.tile.x && destination.y === villager.tile.y;
-    const home = atRestSpot && state.buildings.some(site => ['house', 'family_house'].includes(site.type)
+    const home = atRestSpot && state.buildings.find(site => ['house', 'family_house'].includes(site.type)
       && site.state === 'completed' && buildingPoints(site).some(point => point.x === destination.x && point.y === destination.y));
-    const rate = home ? economy.homeRecovery : atRestSpot ? tuning.shelteredRecovery : tuning.restRecovery;
+    const rate = home ? economy.homeRecovery * (home.type === 'family_house' ? familyRestRate(state) : 1)
+      : atRestSpot ? tuning.shelteredRecovery : tuning.restRecovery;
     villager.needs.energy = Math.min(100, villager.needs.energy + elapsed * rate);
     track(villager, 'Seconds resting', elapsed);
     if (villager.needs.energy >= tuning.restUntil) {
@@ -1940,6 +2149,15 @@ export function startGameplay(world) {
       endConversation(villager);
       return;
     }
+    if (villager.snakeFlee) {
+      if (villager.route.length) return;
+      villager.snakeFlee = false;
+      if (villager.work?.phase === 'deliver') {
+        if (!moveVillager(world, villager, deliveryPoints())) cancelCommand(villager, 'Cannot reach storage.');
+        return;
+      }
+    }
+    if (reactToSnake(villager)) return;
     if (reveals.has(villager.id)) return;
     if (villager.holdStillUntil !== undefined) {
       if (state.time.seconds < villager.holdStillUntil) {
@@ -1953,9 +2171,16 @@ export function startGameplay(world) {
     }
     if (advanceService(villager, elapsed)) return;
     if (villager.work?.job === 'rest_at_home' && !villager.route.length) {
+      if (state.islandEvents.storm) {
+        villager.activity = 'Sheltering from the storm';
+        villager.animation = 'sit';
+        return;
+      }
       villager.activity = 'Resting at home';
       villager.animation = 'sleep';
-      villager.needs.energy = Math.min(100, villager.needs.energy + elapsed * economy.homeRecovery);
+      const home = getTarget(villager.work.ref);
+      const rate = economy.homeRecovery * (home?.type === 'family_house' ? familyRestRate(state) : 1);
+      villager.needs.energy = Math.min(100, villager.needs.energy + elapsed * rate);
       if (villager.needs.energy === 100) stop(villager);
       return;
     }
@@ -1981,12 +2206,11 @@ export function startGameplay(world) {
     }
     if (villager.route.length) {
       track(villager, 'Seconds traveling', elapsed);
-      villager.activity = villager.resting ? 'Going to rest' : villager.snakeFlee ? 'Running from a snake'
+      villager.activity = villager.resting ? 'Going to rest'
         : villager.work?.phase === 'deliver' ? 'Carrying supplies' : villager.work?.walkLabel || 'Walking';
       if (villager.work?.phase === 'deliver') villager.animation = 'carry';
       return;
     }
-    villager.snakeFlee = false;
     const { work } = villager;
     if (work?.phase === 'deliver') {
       deliver(villager);
@@ -2044,7 +2268,7 @@ export function startGameplay(world) {
       villager.animation = 'sick';
       return;
     }
-    if (reactToSnake(villager) || conversationActivity(villager, elapsed)) return;
+    if (conversationActivity(villager, elapsed)) return;
     if (villager.needs.health >= 55 && leisureActivity(villager, elapsed)) return;
     villager.animation = villager.illness ? 'sick' : villager.carryingBaby ? 'holdBaby' : 'idle';
     if (villager.retryAt > state.time.seconds) return;
@@ -2101,7 +2325,7 @@ export function startGameplay(world) {
     const active = new Set(state.activeCollectibles.filter((_, index) => index !== replace).map(item => item.assetId));
     const day = state.time.minutes >= 360 && state.time.minutes < 1140 ? 'day' : 'night';
     const weather = sampleWeather(state.weather, state.time.seconds).rain >= 0.12 ? 'rain' : 'clear';
-    const learned = Object.keys(researchProjects).filter(id => state.abilities[id]).length;
+    const learned = technologyPurchases(state);
     const requirements = {
       research_level_1: learned >= 1, research_level_2: learned >= 2, research_level_3: learned >= 3,
       cave_unlocked: state.worldFlags.light_cave, bridge_repaired: state.worldFlags.repair_bridge,
@@ -2142,7 +2366,7 @@ export function startGameplay(world) {
     };
     villager.reaction = { icon: 'sick', until: now + 2.4 };
     announce(tutorialSafe
-      ? `${villager.name} is unwell! Learn Healing (10 Knowledge) and drag a healthy adult onto them.`
+      ? `${villager.name} is unwell! Unlock Medicine II (${technologyCost('medicine', 2)} Tech Points) and drag a healthy adult onto them.`
       : `${villager.name} caught a fever! Drag a healer onto them before their health runs out.`);
     emitEvent('illness', { villager, cause, forced, tutorialSafe });
     return true;
@@ -2158,16 +2382,14 @@ export function startGameplay(world) {
     if (now < clock.nextNeeds) return;
     clock.nextNeeds += survival.mealInterval;
     const floor = stage >= 2 ? 0 : survival.tutorialFloor;
-    const season = computeSeasonState(state.time.day);
-    const hungerMult = season.eventId === 'dry_season'
-      ? (state.abilities.crop_protection ? 1.05 : season.event.hungerMultiplier)
-      : 1;
+    const hungerMult = foodDemandMultiplier(state);
     const hungry = [...state.villagers].sort((a, b) => a.needs.hunger - b.needs.hunger);
     for (const villager of hungry) {
       const needs = villager.needs;
       needs.hunger = Math.max(0, needs.hunger - foodUse(villager) * hungerMult);
       if (needs.hunger <= survival.mealAt && pay({ food: 1 })) {
         needs.hunger += survival.mealValue;
+        world.onSound?.('jobs/eat', villager.position);
         track(villager, 'Food consumed');
       }
       if (needs.hunger > survival.starvationAt) {
@@ -2180,12 +2402,16 @@ export function startGameplay(world) {
       if (needs.health <= 0) killVillager(villager, 'starvation');
     }
     const { status } = foodSecurity(state);
-    if (state.villagers.length && status !== 'steady' && now - story.lastLowFoodWarnAt >= survival.warningCooldown) {
+    const urgency = { steady: 0, low: 1, critical: 2, starving: 3 };
+    if (state.villagers.length && status !== 'steady' && (urgency[status] > (urgency[story.lastFoodStatus] ?? 0)
+      || now - story.lastLowFoodWarnAt >= survival.warningCooldown)) {
       story.lastLowFoodWarnAt = now;
-      announce(status === 'critical' ? 'Food is critically low. Send a worker to berries, crops, or fish now.'
+      announce(status === 'starving' ? 'Villagers are starving. Bring in food now.'
+        : status === 'critical' ? 'Food is critically low. Send a worker to berries, crops, or fish now.'
         : 'Less than a day of food remains. Assign a villager to bring in more.');
       emitEvent('low_food', { food: resources.get('food') });
     }
+    story.lastFoodStatus = status;
   }
 
   function tickExposure(villager, rain, now, stage) {
@@ -2266,7 +2492,8 @@ export function startGameplay(world) {
       const season = computeSeasonState(state.time.day);
       const plagueCadence = season.eventId === 'plague'
         ? (state.abilities.storm_resilience ? 0.72 : season.event.illnessCadenceMultiplier) : 1;
-      clock.nextIllness = now + (rain >= 0.12 ? survival.rainyIllnessCadence : survival.illnessCadence) * plagueCadence;
+      const medicineCadence = technologyEffects(state, 'medicine').illnessCadence ?? 1;
+      clock.nextIllness = now + (rain >= 0.12 ? survival.rainyIllnessCadence : survival.illnessCadence) * plagueCadence * medicineCadence;
       const victim = pickIllnessCandidate();
       const adults = state.villagers.filter(member => !['child', 'baby'].includes(member.lifeStage));
       const capacity = Math.max(1, Math.floor(adults.length / 4) + (season.eventId === 'plague' ? 1 : 0));
@@ -2307,6 +2534,7 @@ export function startGameplay(world) {
       id: `grave_${story.nextGraveId++}`,
       name: villager.name,
       villagerId: villager.id, founder: villager.founder, lifeStage: villager.lifeStage, family,
+      genetics: villager.genetics,
       bestSkill: best.xp ? { name: villagerSkills[best.skill].label, rank: best.rank.name, xp: best.xp } : null,
       age: villager.age,
       cause,
@@ -2327,7 +2555,9 @@ export function startGameplay(world) {
       ? `${villager.name} died of untreated sickness. Drop a villager at their memorial and learn Healing to protect survivors.`
       : cause === 'starvation'
         ? `${villager.name} starved to death! Gather Food immediately.`
-        : `${villager.name} passed away peacefully at age ${villager.age}.`;
+          : cause === 'snake bite' ? `${villager.name} died from a snake bite.`
+            : cause === 'lightning' ? `${villager.name} died after being struck by lightning.`
+          : `${villager.name} passed away peacefully at age ${villager.age}.`;
     announce(msg);
     emitEvent('death', { cause, villager, grave });
     if (state.villagers.length === 0) {
@@ -2412,17 +2642,14 @@ export function startGameplay(world) {
   function advanceFamilies(now) {
     for (const parent of [...state.villagers]) {
       if (!(parent.pregnancy?.dueAt <= now)) continue;
-      const { partnerId } = parent.pregnancy;
+      const { partnerId, genetics } = parent.pregnancy;
       delete parent.pregnancy;
       const partner = state.villagers.find(member => member.id === partnerId);
-      const baby = spawnChild(parent, partner, true);
-      if (!partner && partnerId) {
-        baby.relationships.parents.push(partnerId);
-        const grave = state.graves.find(entry => entry.villagerId === partnerId);
-        if (grave) {
-          (grave.family.children ??= []).push(baby.id);
-          (grave.family.childNames ??= []).push(baby.name);
-        }
+      const grave = !partner && state.graves.find(entry => entry.villagerId === partnerId);
+      const baby = spawnChild(parent, partner, { planned: true, genetics, rememberedParent: grave, partnerId });
+      if (grave) {
+        (grave.family.children ??= []).push(baby.id);
+        (grave.family.childNames ??= []).push(baby.name);
       }
     }
     for (const villager of [...state.villagers]) {
@@ -2444,6 +2671,7 @@ export function startGameplay(world) {
         }
         if (next === 'child') {
           clearRoute(villager);
+          if (villager.genetics?.inherited) villager.appearance.hairStyle = hasInheritedCurls(villager.genetics) ? 'curly' : 'short';
           delete villager.development;
           delete villager.caregiverId;
           delete villager.nursery;
@@ -2471,7 +2699,7 @@ export function startGameplay(world) {
     updateCaregivers();
   }
 
-  function advance(elapsed) {
+  function advance(elapsed, { online = true } = {}) {
     for (const [id, reveal] of reveals) {
       reveal.age += elapsed / (state.time.speed || 1);
       if (reveal.age >= reveal.duration || !state.villagers.some(villager => villager.id === id)) {
@@ -2486,8 +2714,8 @@ export function startGameplay(world) {
       state.season = nextSeason;
       if (nextSeason.event) {
         announce(`${nextSeason.label} has begun (${nextSeason.daysRemaining} days). ${nextSeason.event.summary}`);
-        if (nextSeason.eventId === 'dry_season') world.climate.setWeather('clear');
-        if (nextSeason.eventId === 'lightning_storm') world.climate.setWeather('heavy_rain');
+        if (!state.islandEvents.storm && nextSeason.eventId === 'dry_season') world.climate.setWeather('clear');
+        if (!state.islandEvents.storm && nextSeason.eventId === 'lightning_storm') world.climate.setWeather('heavy_rain');
       } else {
         announce(`Calm Season arrived (${nextSeason.daysRemaining} days before ${nextSeason.nextEventLabel}).`);
       }
@@ -2509,11 +2737,12 @@ export function startGameplay(world) {
           }
         }
         clock.nextStormStrike ??= now + nextSeason.event.stormInjuryIntervalSec;
-        if (now >= clock.nextStormStrike) {
+        if (online && !state.islandEvents.storm && now >= clock.nextStormStrike) {
           clock.nextStormStrike = now + nextSeason.event.stormInjuryIntervalSec;
-          const exposed = state.villagers.find(m => m.lifeStage !== 'baby' && m.work && m.work.job !== 'rest_at_home');
+          const exposed = state.villagers.find(m => m.lifeStage !== 'baby' && m.id !== world.heldVillager
+            && m.work && !stormSheltered(m));
           if (exposed) {
-            exposed.needs.health = Math.max(15, exposed.needs.health - nextSeason.event.stormInjuryDamage);
+            exposed.needs.health = Math.max(Math.min(15, exposed.needs.health), exposed.needs.health - nextSeason.event.stormInjuryDamage);
             exposed.reaction = { icon: 'warn', until: now + 2 };
             announce(`${exposed.name} was rattled by a lightning strike! Learn Storm resilience or shelter villagers.`);
           }
@@ -2526,6 +2755,9 @@ export function startGameplay(world) {
     tickMeals(now, stage);
     tickIllness(elapsed, now, rain, stage);
     advanceFamilies(now);
+    wildFood.tick(now, rain);
+    sampleFoodTrend(state);
+    islandEvents.tick({ online, elapsed });
 
     if (now >= clock.nextCollectible) {
       clock.nextCollectible += 17;
@@ -2535,11 +2767,7 @@ export function startGameplay(world) {
     for (const object of map.objects) {
       const resource = state.objects[object.id];
       if (resource.regrowAt && resource.regrowAt <= now) {
-        const berry = object.type === 'berry_bush';
-        if (berry) {
-          delete resource.regrowAt;
-          continue;
-        }
+        if (['berry_bush', 'palm_tree', 'mushroom'].includes(object.type)) continue;
         const wasGone = resource.state === 'gone';
         const max = sourceCapacity(object);
         resource.amount = max;
@@ -2553,7 +2781,7 @@ export function startGameplay(world) {
     const treatments = new Set();
     const familyVisits = new Map();
     for (const member of state.villagers) {
-      if (world.heldVillager === member.id || member.holdStillUntil > now) continue;
+      if (world.heldVillager === member.id || member.holdStillUntil > now || member.snakeFlee) continue;
       if (member.work?.job === 'heal' && illnessSeverity(member) !== 'critical') treatments.add(member.work.ref.id);
       if (member.work?.job === 'family' && member.work.phase === 'work') familyVisits.set(member.work.ref.id, member);
     }
@@ -2567,6 +2795,7 @@ export function startGameplay(world) {
   state.world.berrySeeds ??= 0;
   state.animalEcology ??= createInitialAnimalEcology(state.world.difficulty);
   state.fishingDaily ??= { day: state.time.day, attempts: 0 };
+  state.fishingPressure ??= {};
   state.season ??= computeSeasonState(state.time.day);
   state.fishingStocks ??= {};
   state.collectionRewards ??= {};
@@ -2578,6 +2807,13 @@ export function startGameplay(world) {
   for (const villager of state.villagers) {
     initializeVillagerQuirks(villager);
     initializeVillagerProgress(villager);
+    initializeVillagerGenetics(villager);
+    if (villager.work?.job === 'research' && villager.work.ref?.id === camp.id) {
+      const previousStudy = villager.preferredJob;
+      clearRoute(villager);
+      stop(villager);
+      villager.preferredJob = previousStudy;
+    }
     if (villager.work?.phase === 'deliver' && !Number.isFinite(villager.work.haul)) {
       villager.work.haul = haulSize(villager);
       villager.work.xpAwarded = true;
@@ -2585,7 +2821,7 @@ export function startGameplay(world) {
   }
   updateCaregivers();
   const gameplay = {
-    advance, inspectDrop, inspectTarget, pickUp, cancelPickup, prepareMovement, assign, move(villager, tile) {
+    advance, islandEvents, snakeBite, inspectDrop, inspectTarget, pickUp, cancelPickup, prepareMovement, assign, move(villager, tile) {
       const result = move(villager, tile);
       if (!result) villager.appearance.heldObject = 'none';
       return result;

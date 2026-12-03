@@ -749,3 +749,262 @@ This document records Naufy’s Island Colony changes from the first playable vi
 
 1. Run `npm ci` and `npm run build:web`. Serve `dist/gameedukasi/` at a website subdirectory and start a new island.
 2. Check the browser Network panel for successful HTML and music responses. The bundled game makes zero requests for `studio/` or `src/` files.
+
+---
+
+## Patch 39 — GameEduKasi Upload Archive
+
+**Files**
+
+`README.md`
+
+### Summary
+
+- Documented the exact contents of the GameEduKasi upload ZIP and prepared `dist/Island-Colony-GameEduKasi-UPLOAD.zip` with the bundled HTML and four music tracks.
+
+### What to check
+
+1. Open the upload ZIP and confirm `index.html` is at the root and `assets/music/` contains the four MP3 tracks.
+2. Select the prepared upload ZIP in GameEduKasi.
+
+---
+
+## Patch 40 — Island Sound Effects, Ambience, and Auron Voice
+
+**Files**
+
+`src/sound-effects.js`, `src/island-soundscape.js`, `src/main.js`, `src/gameplay.js`, `src/main-menu.js`, `src/preferences.js`, `src/dialogue-voice.js`, `src/story-ui.js`, `src/ui.js`, `tools/sound-assets.js`, `tools/serve.js`, `tools/build-web.js`, `tools/build-static.js`, `tests/sound-effects.test.js`, `README.md`, `docs/ARCHITECTURE.md`
+
+### Summary
+
+- Connected the sound pack to menus, villager commands, footsteps, jobs, wildlife, collectibles, and village milestones. Work sounds follow the villager's progress, and nearby sounds pan and soften with distance.
+- Added island ambience that blends with the camera location, weather, and time of day. Auron's speech uses the dialogue sound pack and lowers music and ambience while he talks.
+- Both web builds now include the runtime WAV files. GameEduKasi can use `dist/Island-Colony-GameEduKasi-AUDIO.zip`.
+
+### What to check
+
+1. Start an island, drag a villager to a tree or stone deposit, and listen for the pickup, landing, and work sounds. Pan away to hear the work fade with distance.
+2. Move between the beach and inland water, then listen as the island changes from day to night or as rain rolls in.
+3. Listen to Auron's intro and change **Sound effects & ambience** and **Auron voice volume** in Settings to check that they adjust independently.
+4. Run `npm test`, `npm run build:web`, and `npm run build:static`. Check that `index.html` is at the root of the upload ZIP and `assets/soundeffects/` is included.
+
+---
+
+## Patch 41 — Local Sound Effects Troubleshooting
+
+**Files**
+
+`README.md`
+
+### Summary
+
+- Documented the local server restart after updating the audio routes. A server started before Patch 40 can still serve current game scripts while returning `404` for WAV files.
+
+### What to check
+
+1. Stop the old `npm start` process, run `npm start` again, and reload the game at the same address.
+2. Open `/assets/soundeffects/ui/button_click_01.wav` and confirm the server returns `200` with `audio/wav`.
+3. Click **Settings** on the title screen and listen for the panel sound.
+
+---
+
+## Patch 42 — Softer Soundtrack and Balanced Island Audio
+
+**Files**
+
+`src/music.js`, `src/ui.js`, `src/sound-effects.js`, `src/island-soundscape.js`, `tests/music.test.js`
+
+### Summary
+
+- Lowered music playback in the mix even at 100%. The title theme sits slightly higher than the gameplay tracks, and the rain theme leaves more room for the rain itself.
+- Raised nearby footsteps and environmental ambience slightly. Auron's dialogue lowers the music further until he finishes speaking.
+- Retained the saved volume settings and the soundtrack crossfades through day, night, and weather changes.
+
+### What to check
+
+1. Reload with music at 100%. Enter the island, assign a villager to work, and listen for footsteps and work sounds over the soundtrack.
+2. Listen as Auron speaks and as rain moves in. Check that the music settles back in smoothly after dialogue and keeps crossfading between tracks.
+3. Run `npm test` to check that saved slider values still scale the mix and that both tracks respond during a crossfade.
+
+---
+
+## Patch 43 — Six Technology Branches and Tech Points
+
+**Files**
+
+`src/technology.js`, `src/gameplay.js`, `src/progression.js`, `src/save.js`, `src/balance.js`, `src/island-setup.js`, `src/ui.js`, `game.css`, `src/main.js`, `src/story.js`, `src/auron-dialogue.js`, `src/villagers.js`, `src/dev-tools.js`, `tests/balance-features.test.js`, `tests/foundation.test.js`, `README.md`, `docs/ARCHITECTURE.md`, `docs/TECHNOLOGY_PROGRESSION.md`
+
+### Summary
+
+- Replaced one-time research projects with six village branches and twelve upgrades. The same stored balance now appears as Tech Points, and productive study combines personal rank, Science, and Research Hut benefits.
+- Connected the upgrade choices to farming, fishing, treatment, families, logistics, teaching, and the existing island mysteries. Campfire research stays useful after Medicine II. New Medium settlements start with 60 Food, so assigning a founder to foraging makes a difference.
+- Added a six-branch Research panel with live prices, unlock explanations, and recent production. Older villages keep their balance, unlocks, personal skills, and landmark progress.
+
+### What to check
+
+1. On a new island, light the campfire, assign an adult to research, and open Research after the first productive cycle. Compare Medicine II, Farming II, and Science II.
+2. Clear the spring and restore the garden to farm and later unlock fishing. Study the cave and waterfall and try the monument with both advanced branches and the listed materials.
+3. Load an older island and check that its points, Fishing access, and completed landmarks are still available.
+4. Run `npm test`, `npm run build:web`, and `npm run build:static`. The technology guide lists the measured two-founder route and its upgrade timings.
+
+---
+
+## Patch 44 — Research Hut as the First Build
+
+**Files**
+
+`src/gameplay.js`, `src/technology.js`, `src/progression.js`, `src/story.js`, `src/auron-dialogue.js`, `src/ui.js`, `src/main.js`, `src/villagers.js`, `tests/balance-features.test.js`, `tests/foundation.test.js`, `tests/features.test.js`, `README.md`, `docs/TECHNOLOGY_PROGRESSION.md`
+
+### Summary
+
+- Made the completed Research Hut the worksite for earning Tech Points. Campfires still accept deliveries and support rest and landmark progression. Legacy campfire study cycles end on load without paying out.
+- Set the Research Hut cost to 10 Wood and 5 Stone. It is the first journal objective, the initial Buildings selection, and available from a shortcut in the Research panel.
+- Updated Auron’s tutorial and target hints. The hut still awards 3 base Tech Points per cycle before personal rank and Science bonuses.
+
+### What to check
+
+1. Start a new island and follow the first journal objective to gather materials, place the hut, and finish building it.
+2. Drop an adult at a lit campfire to see the Research Hut hint. Drop the adult on a completed hut and wait for a study cycle to earn Tech Points.
+3. Load a save with an adult studying at the campfire and verify that their saved balance stays intact and they can study at the hut.
+
+---
+
+## Patch 45 — Storage Capacity and Supply Storage
+
+**Files**
+
+`src/world.js`, `src/gameplay.js`, `src/progression.js`, `src/save.js`, `src/ui.js`, `src/main.js`, `game.css`, `assets/Building Studio.html`, `assets/Island Map Studio (1).html`, `tests/foundation.test.js`, `tests/balance-features.test.js`, `README.md`, `docs/ARCHITECTURE.md`
+
+### Summary
+
+- Camp storage holds 120 Food, 80 Wood, and 60 Stone. Each completed Food Storage adds 200 Food capacity. Each completed Supply Storage adds 100 Wood and 80 Stone capacity. Both provide delivery points and their bonuses stack.
+- The HUD shows the current amount and capacity. Full stores pause new gathering assignments, and workers carrying supplies wait until their load fits.
+- Saves retain existing resource totals. When old stock or storage demolition leaves a resource over capacity, supplies stay available to spend and deliveries resume when space opens.
+
+### What to check
+
+1. Start an island and check the capacity next to Food, Wood, and Stone. Place either storage building and verify its bonus appears when construction finishes.
+2. Fill Wood storage while a villager carries logs. Confirm the villager waits and delivers once after you spend Wood or add capacity.
+3. Save and reload a village with multiple storage buildings, then demolish one. Confirm the capacity changes and existing supplies can still be spent.
+
+---
+
+## Patch 46 — Foraging, Coastal Catches, and Food Security
+
+**Files**
+
+`src/food-economy.js`, `src/gameplay.js`, `src/balance.js`, `src/survival.js`, `src/wildlife-director.js`, `src/main.js`, `src/ui.js`, `game.css`, `assets/Island Map Studio (1).html`, `tests/balance-features.test.js`, `README.md`, `docs/FOOD_ECONOMY.md`
+
+### Summary
+
+- Berry bushes become empty and recover gradually. Coconut palms yield larger, slower loads and show when they are bare. Brown and rare red mushrooms appear temporarily on reachable forest tiles.
+- Villagers favor ready crops when supplies are low, and the farm panel shows time until tending. Fishing pressure now follows each spot, and successful coastal fishing can produce a rare crab catch.
+- The Food HUD shows recent net change, consumption, reserve days, and shortage severity. Save compatibility preserves the Food balance, existing farm progress, fishing access, and deliveries already in transit.
+- The storage test now checks the current Building Studio capacities, including the updated Supply Storage bonus of 200 Wood and 200 Stone.
+
+### What to check
+
+1. Harvest a berry bush and a coconut palm. Inspect their remaining stock and recovery, then pick up an occasional mushroom with a child or adult.
+2. Restore the garden, compare growth and harvests across crops, then fish at a pond, river, and coast after Farming III. Watch for coastal crab feedback after delivery.
+3. Save with a mushroom haul in transit and confirm the Food is credited once after reloading. Check the Food HUD during a stretch of gathering and a stretch of consumption.
+
+---
+
+## Patch 47 — Longer Technology Progression
+
+**Files**
+
+`src/technology.js`, `src/gameplay.js`, `src/story.js`, `src/villagers.js`, `tests/balance-features.test.js`, `tests/features.test.js`, `tests/foundation.test.js`, `docs/TECHNOLOGY_PROGRESSION.md`, `docs/FOOD_ECONOMY.md`
+
+### Summary
+
+- Raised early upgrades to 50–90 Tech Points, specialist upgrades to 120–175, and late mastery to 240–350. Medicine and crop farming remain the cheapest early choices. The two monument upgrades each cost 350.
+- Automatic researchers now aim for the cheapest eligible upgrade. Players can assign a researcher directly or use Research focus to save toward a more expensive choice.
+- The journal, field guide, and first-illness tutorial read prices from the technology configuration. Existing Tech Points and purchased upgrades carry forward.
+
+### What to check
+
+1. Open Research on a new island and check Medicine II at 50, Farming II at 60, and Farming III at 150 after restoring the garden.
+2. Leave a villager on Auto with a Research Hut and confirm they can save past 35 points. Buy Medicine II and confirm they can resume research for the next eligible upgrade.
+3. Run `npm test` for the two-founder progression test. With the new prices both founders reached the monument on elapsed day 6.15 and completed all twelve upgrades on elapsed day 7.62.
+
+---
+
+## Patch 48 — Visible Newborns in Carry Animations
+
+**Files**
+
+`assets/Villager Character Studio.html`, `src/assets.js`, `src/render.js`, `tests/balance-features.test.js`
+
+### Summary
+
+- The caregiver sprite now draws the actual newborn's skin, hair, and swaddle colors. The newborn follows the caregiver's pose and facing while resting, walking, working, hauling, or being dragged.
+- The renderer refreshes the caregiver's sprite when a newborn is assigned and still supports saved caregiver transfers and the later crawling stage.
+
+### What to check
+
+1. After a birth, watch the mother stand, turn, and walk. The newborn should stay visible through each step.
+2. Assign a caregiver to research or light gathering, then pick the caregiver up and put them down. The baby should stay visible during the work and drag animations.
+3. Reload an island with a newborn or let the baby reach the crawling stage to check the transition to a separate sprite.
+
+---
+
+## Patch 49 — Inherited Villager Appearance
+
+**Files**
+
+`src/villager-genetics.js`, `src/gameplay.js`, `src/island-setup.js`, `src/ui.js`, `tests/villager-genetics.test.js`, `tests/balance-features.test.js`, `docs/ARCHITECTURE.md`
+
+### Summary
+
+- Children inherit alleles from both parents. Curls use a simplified dominant trait, while hair and skin color use pigment combinations. Recessive variants can surface in later generations.
+- The newborn sprite already shows its inherited colors. Hair texture appears when a baby grows into a child, and the Villagers panel lists the inherited appearance traits.
+- The game saves the child's genotype when pregnancy begins. Existing villagers keep their current appearance, and a planned birth retains its inherited traits if a parent dies before delivery.
+
+### What to check
+
+1. Start an island with founders who have different hair colors and skin tones. Plan a birth and inspect the child's profile and newborn sprite.
+2. Save during a pregnancy and reload. Confirm the pregnancy and newborn keep their inherited traits, then let the baby grow into a child to see the inherited hair texture.
+3. Run `npm test` to verify recessive inheritance, saved pregnancies, and family links after a parent dies.
+
+---
+
+## Patch 50 — Snake Warnings, Bites, and Villager Escape
+
+**Files**
+
+`src/balance.js`, `src/land-wildlife.js`, `src/wildlife-director.js`, `src/gameplay.js`, `src/world.js`, `src/villagers.js`, `src/save.js`, `src/ui.js`, `tests/foundation.test.js`
+
+### Summary
+
+- Forest snakes hiss and raise their heads before using their existing strike animation. The snake retreats afterward and waits before striking again.
+- Villagers run from nearby warnings, including during work, then return to their assigned job. Snake-shy villagers start running sooner. Picking someone up during the wind-up can save them from the bite.
+- Easy, Medium, and Hard bites can take up to 12, 28, and 40 health respectively, along with energy. Higher difficulties shorten the warning and cooldown and increase the strike range. Hard can kill a weakened villager. Menu previews and offline catch-up apply no bite damage.
+
+### What to check
+
+1. Send a villager past a forest snake and watch for the raised-head warning, the villager's sprint, and their return to work.
+2. Compare a close encounter on each difficulty. Try picking the villager up before the snake lunges and check the Villagers panel after a bite.
+3. Run `npm test` to verify difficulty scaling, escape and return to work, and protection while held, in the menu, or offline.
+
+---
+
+## Patch 51 — Island Events and Tropical Rain
+
+**Files**
+
+`assets/Island_Events_Studio.html`, `tools/studios.js`, `src/island-events.js`, `src/assets.js`, `src/gameplay.js`, `src/world.js`, `src/save.js`, `src/climate.js`, `src/atmosphere.js`, `src/render.js`, `src/main.js`, `src/ui.js`, `tests/balance-features.test.js`, `docs/ISLAND_EVENTS.md`
+
+### Summary
+
+- Rain now has varied pixel streaks, stronger downpours, little ground splashes, and growing circles on the water. The Events Studio rain preview also uses a smoother looping animation.
+- Shoreline crates, rafts, timber, and discoveries use the Events Studio art. Crates have six saved outcomes. Survivors can join as babies, children, adults, or elders when the village has space.
+- Thunderstorms give the player time to shelter villagers, and difficulty changes strike damage. The event pool also includes pollination, spoiled Food, crop pests, illness, high-tide salvage, foragers, sunshine, and a harvest celebration.
+- Auron presents choices in the existing dialogue panel. The Island Journal records actual events and offers a Locate button for pending finds. Saves preserve event outcomes and offline catch-up leaves decisions pending.
+
+### What to check
+
+1. In the Events Studio, compare Light Rain and Heavy Rain. In the game, look for separate drops and surface impacts during a shower or storm.
+2. Locate a shoreline find through Island Journal → Island Events. Send or drop a villager onto it, resolve the choice, then reload and check that the outcome appears once.
+3. When Auron warns of a storm, send one villager to camp or a completed home. Check the other villagers, crops, and Food when the weather clears.
+4. Run `npm test` and both web build commands.

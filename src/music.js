@@ -1,4 +1,5 @@
 const crossfadeMs = 2500;
+const trackLevels = { menu: 0.15, daytime: 0.10, nighttime: 0.10, rain: 0.085 };
 
 export function createMusicPlayer({
   volume,
@@ -22,13 +23,13 @@ export function createMusicPlayer({
       audio.loop = true;
       audio.volume = 0;
       audio.src = `./assets/music/${track}-music.mp3`;
-      channels.set(track, { audio, gain: 0 });
+      channels.set(track, { audio, gain: 0, level: trackLevels[track] ?? trackLevels.daytime });
     }
     return channels.get(track);
   }
 
   function applyGain(channel) {
-    channel.audio.volume = master * channel.gain;
+    channel.audio.volume = master * channel.level * channel.gain;
   }
 
   function updateMix(time) {

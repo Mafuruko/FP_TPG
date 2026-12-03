@@ -109,6 +109,7 @@ export function createClimate(state, clock = CLOCK_CONFIG, tuning = WEATHER_CONF
       delete weather.duration;
     }
     weather.current = weatherId(weather.current);
+    if (state.islandEvents?.storm) return;
     if (!Number.isFinite(weather.nextAt)) schedule();
     if (time.seconds < weather.nextAt) return;
     let choices = Object.entries(tuning.probabilities[weather.current]);
