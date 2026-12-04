@@ -1215,6 +1215,29 @@ main[data-story="active"] .gu-paused { display: none; }
 }
 
 /* Story scenes and bottom dialogue cards */
+.island-event-notice {
+  position: absolute;
+  z-index: 87;
+  bottom: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(400px, calc(100% - 24px));
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  pointer-events: none;
+}
+.island-event-notice .story-portrait { width: 36px; height: 36px; }
+.island-event-notice .story-portrait img { width: 32px; height: 32px; }
+.island-event-notice strong { font-size: 12px; }
+.island-event-notice p { margin: 0; font-size: 13px; line-height: 1.35; }
+main:has(.island-event-notice:not([hidden])):not(:has(.is-docked[data-panel-open])) .story-director[data-blocking="false"] {
+  bottom: 100px;
+}
+main:has(.hud-windows-layer.is-docked) .island-event-notice { bottom: 64px; }
+
 .story-director {
   position: absolute;
   inset: auto 0 0;
@@ -1425,6 +1448,7 @@ main[data-story="active"] .gu-paused { display: none; }
 @media (max-width: 680px) {
   #controls { display: none; }
   .story-director[data-blocking="false"] { padding-bottom: 68px; }
+  .island-event-notice { bottom: 68px; }
   .villager-needs-bars, .villager-roster, .research-grid, .ach-grid, .guide-topic-grid { grid-template-columns: 1fr; }
   .bld-picker-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .quest-tracker { width: min(300px, calc(100vw - 16px)); }
@@ -1631,6 +1655,7 @@ main:has(.is-docked[data-panel-open]) .story-director[data-dialogue-mode="guide"
   }
   main:has(.hud-windows-layer.is-docked) .bottom { bottom: 111px; }
   main:has(.hud-windows-layer.is-docked) .gu-toasts { bottom: 114px; }
+  main:has(.hud-windows-layer.is-docked) .island-event-notice { bottom: 111px; }
   main:has(.hud-windows-layer.is-docked:not([data-panel-open])) .story-director[data-blocking="false"] { padding-bottom: 111px; }
 }
 .plot-list, .building-service { display: grid; gap: 6px; }

@@ -1143,3 +1143,23 @@ This document records Naufy’s Island Colony changes from the first playable vi
 1. Type **cheat** while playing, then trigger a crate variant and locate it through the Event Journal.
 2. Resolve the crate and trigger a storm. Check that the normal countdown and shelter mechanics run.
 3. Open **Next event and odds** and verify that it updates when a pending event is resolved or normal eligibility changes.
+
+---
+
+## Patch 59 — Crate Stories and Auron Event Notices
+
+**Files**
+
+`src/island-events.js`, `src/gameplay.js`, `src/story-ui.js`, `src/main.js`, `src/ui.js`, `index.html`, `game.css`, `tests/balance-features.test.js`
+
+### Summary
+
+- Opening a crate with a meaningful result shows a short scene about its contents and the resources, injuries, or illness that actually resulted.
+- Leaving a crate or opening one with no effect closes the choice quietly. The outcome still goes into the Island Journal.
+- Auron announces new encounters, weather warnings, and other island events at the bottom. Notices clear automatically and do not pause the world.
+
+### What to check
+
+1. Trigger a crate from Dev Mode, then look for Auron's notice. Inspect and open it to read the outcome.
+2. Leave another crate and confirm the choice closes without a follow-up.
+3. Trigger a thunderstorm and confirm the warning appears at the bottom while villagers continue moving.

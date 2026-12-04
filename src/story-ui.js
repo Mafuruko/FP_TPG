@@ -61,7 +61,7 @@ export function createStoryDirector(root, { world, view, icon, panTo, onAction, 
 
   function resetBeatTiming(beat) {
     voice?.stop();
-    charProgress = instant() ? (beat.text?.length || 0) : 0;
+    charProgress = instant() || beat.instant ? (beat.text?.length || 0) : 0;
     if (charProgress) voice?.line(expression(beat));
     waitCheckAccum = typingBudget = punctuationHold = portraitTime = ambientReadTime = 0;
     lastPortrait = undefined;
@@ -137,7 +137,7 @@ export function createStoryDirector(root, { world, view, icon, panTo, onAction, 
       controlsHtml = `${actionBtn}
         ${refocusBtn}
         <button type="button" class="gu-btn g story-btn" data-story="next">${!doneTyping ? 'Read all' : isLast ? 'Done' : 'Next'}</button>
-        <button type="button" class="gu-btn s story-btn" data-story="skip">${total > 1 ? 'Skip' : 'Close'}</button>`;
+        ${beat.outcome ? '' : `<button type="button" class="gu-btn s story-btn" data-story="skip">${total > 1 ? 'Skip' : 'Close'}</button>`}`;
     }
 
     root.hidden = false;
@@ -335,8 +335,11 @@ export function createStoryDirector(root, { world, view, icon, panTo, onAction, 
       const choice = currentBeat()?.choices?.[Number(choiceEl.dataset.storyChoice)];
       if (!choice) return;
       chosenResponse = choice.id;
-      choice.onChoose?.({ world, id: choice.id });
-      if (Number.isInteger(choice.next) && active.beats[choice.next]) goTo(choice.next);
+      const outcome = choice.onChoose?.({ world, id: choice.id });
+      if (outcome && active) {
+        active = { ...active, beats: [...active.beats.slice(0, beatIndex + 1), { ...outcome, instant: true, outcome: true }] };
+        goTo(beatIndex + 1);
+      } else if (Number.isInteger(choice.next) && active?.beats[choice.next]) goTo(choice.next);
       else close('completed');
       return;
     }

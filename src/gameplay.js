@@ -113,8 +113,8 @@ export function startGameplay(world) {
   }
 
   function eventNotice(message, options) {
-    announce(message, options);
-    emitEvent('island_event_update');
+    announce(message, options?.auron ? { ...options, quiet: true } : options);
+    emitEvent('island_event_update', { auron: options?.auron, noticeId: options?.encounterId ?? options?.choiceId });
   }
 
   function eventInjury(villager, damage, floor, cause) {

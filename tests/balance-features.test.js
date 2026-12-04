@@ -131,7 +131,8 @@ test('shoreline crates are reachable and their six variants resolve once across 
     assert.equal(islandEvents.encounter.variant, variant);
     const before = { ...resources };
     const opening = reloaded.resolve(pending.id, 'open', investigator.id);
-    assert.ok(opening?.detail);
+    assert.equal(opening?.story?.title, 'Inside the Crate');
+    assert.ok(opening.story.text.endsWith(opening.detail));
     assert.equal(reloaded.resolve(pending.id, 'open', investigator.id), null);
     assert.equal(islandEvents.encounter, null);
     if ([1, 2, 4].includes(variant)) assert.ok(resources.knowledge > before.knowledge);
@@ -139,6 +140,34 @@ test('shoreline crates are reachable and their six variants resolve once across 
     if ([3, 5].includes(variant)) assert.ok(villagers[0].needs.health < investigator.needs.health);
     assert.match(islandEvents.history[0].title, /Crate/);
   }
+});
+
+test('Auron announces arrivals and warnings, while quiet crate outcomes stay in the journal', () => {
+  const { world, game, state, events } = islandEventFixture();
+  const notices = [];
+  const messages = [];
+  game.subscribeEvents(event => { if (event.auron) notices.push(event.auron.text); });
+  game.subscribe((message, options) => messages.push({ message, options }));
+
+  assert.ok(events.testEvent('crates:0').ok);
+  assert.match(notices.at(-1), /crate just washed ashore/);
+  assert.equal(messages.at(-1).options.quiet, true);
+  const first = state.islandEvents.encounter.id;
+  assert.equal(events.resolve(first, 'leave').story, undefined);
+  assert.match(state.islandEvents.history[0].detail, /left the find/);
+  assert.equal(messages.at(-1).options.quiet, true);
+  assert.equal(notices.length, 1);
+
+  world.resources.add('food', world.resources.space('food'));
+  assert.ok(events.testEvent('crates:0').ok);
+  const second = state.islandEvents.encounter.id;
+  assert.equal(events.resolve(second, 'open').story, null);
+  assert.match(state.islandEvents.history[0].detail, /Nothing useful/);
+  assert.equal(messages.at(-1).options.quiet, true);
+
+  assert.ok(events.testEvent('storm').ok);
+  assert.match(notices.at(-1), /storm is coming.*finished house/);
+  assert.equal(state.islandEvents.storm.phase, 'warning');
 });
 
 test('raft decisions respect housing, use all life stages, and keep rescued babies with guardians', () => {

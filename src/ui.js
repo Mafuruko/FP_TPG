@@ -309,11 +309,11 @@ export function createUI(world, view, actions) {
     element('panel-notice').textContent = '';
   }
 
-  function notify(text, { encounterId, choiceId } = {}) {
+  function notify(text, { encounterId, choiceId, quiet = false } = {}) {
     const note = { id: `note-${notes.length + 1}`, type: 'info', title: text, text: '', encounterId, choiceId };
     notes.push(note);
     if (menu === 'notifications') renderMenu();
-    if (view.storyActive) return;
+    if (quiet || view.storyActive) return;
     if (menu && !encounterId && !choiceId) {
       toasts.replaceChildren();
       element('panel-notice').textContent = text;

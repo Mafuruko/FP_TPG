@@ -87,6 +87,8 @@ const gameplayPanel = document.getElementById('panel');
 const hud = ['studio-hud', 'hud-windows', 'panel', 'debug-panel', 'story-director'].map(id => document.getElementById(id));
 hud.push(document.querySelector('.bottom'));
 const storyRoot = document.getElementById('story-director');
+const eventNotice = document.getElementById('island-event-notice');
+let eventNoticeTime = 0;
 const size = world.map.meta.tileSize;
 const canvas = document.getElementById('island');
 const dropHint = document.getElementById('drop-action');
@@ -207,6 +209,14 @@ function triggerStory(eventId, payload = {}) {
   return storyDirector.play(sequence);
 }
 
+function showIslandEventNotice({ text, expression = 'neutral' }, id = '') {
+  eventNotice.querySelector('img').src = svgUrl(GuardianArt.renderGuardian({ expression }));
+  eventNotice.querySelector('p').textContent = text;
+  eventNotice.dataset.eventId = id;
+  eventNotice.hidden = false;
+  eventNoticeTime = 8;
+}
+
 function openIslandEncounter(id, villagerId) {
   if (storyDirector.isBlocking()) return;
   const encounter = world.state.islandEvents.encounter;
@@ -220,7 +230,11 @@ function openIslandEncounter(id, villagerId) {
   const choices = meeting.choices.map(([choice, label]) => choice === 'careful' ? { id: choice, label, next: 1 }
     : { id: choice, label, onChoose: () => {
       const result = gameplay.islandEvents.resolve(id, choice, villagerId);
-      if (result) saveActive();
+      if (result) {
+        if (eventNotice.dataset.eventId === id) eventNotice.hidden = true;
+        saveActive();
+      }
+      return result?.story;
     } });
   const beats = [{ title: meeting.title, text: meeting.body, choices }];
   if (meeting.clue) beats.push({ title: 'A Closer Look', text: meeting.clue, choices: choices.filter(choice => choice.id !== 'careful') });
@@ -330,7 +344,11 @@ function handleGameplayEvent(ev) {
     openIslandEncounter(ev.id, ev.villagerId);
     return;
   }
-  if (ev.type === 'island_event_update') ui.refreshProfile();
+  if (ev.type === 'island_event_update') {
+    if (ev.auron) showIslandEventNotice(ev.auron, ev.noticeId);
+    ui.refreshProfile();
+    return;
+  }
   if (ev.type === 'building' && ev.building.type === 'collection_hut') pendingAuronMilestones.delete('collectible_teaser');
   if (ev.type === 'research_output') {
     ui.researchProduced(ev.amount, ev.villager.name);
@@ -450,6 +468,8 @@ function replaceIsland(save) {
   soundscape.reset();
   pendingFindFocus = pendingFirstFind = null;
   pendingAuronMilestones.clear();
+  eventNotice.hidden = true;
+  eventNoticeTime = 0;
   view.selectedVillager = view.selectedObject = view.placementType = view.placement = view.storyBeacon = null;
   view.commandCue = view.interactionPreview = null;
   view.overlays.clear();
@@ -586,11 +606,11 @@ function advanceEntry(dt) {
   if ((fresh || !story.seenEvents.intro_arrival) && !world.state.worldFlags.light_campfire) {
     triggerStory('intro_arrival');
   } else if (world.state.islandEvents?.encounter) {
-    ui.notify('A shoreline encounter is waiting.', { encounterId: world.state.islandEvents.encounter.id });
+    showIslandEventNotice({ text: 'There’s still something waiting on the shore. You can find it in the Island Journal.' }, world.state.islandEvents.encounter.id);
   } else if (world.state.islandEvents?.decision) {
-    ui.notify('A village decision is waiting.', { choiceId: world.state.islandEvents.decision.id });
+    showIslandEventNotice({ text: 'There’s still a decision to make in the Island Journal.' }, world.state.islandEvents.decision.id);
   } else if (world.state.islandEvents?.storm?.phase === 'warning') {
-    ui.notify('A storm is approaching. Send villagers to shelter.');
+    showIslandEventNotice({ text: 'A storm is coming. Send villagers to camp or a finished house.', expression: 'worried' });
   }
 }
 
@@ -1100,6 +1120,10 @@ function drawFrame(now) {
     { mode: view.mode, paused: world.state.time.paused || storyDirector.isBlocking(), speaking: voice.speaking });
   ui.duckMusic(dt, voice.speaking);
   if (view.mode === 'playing') {
+    if (!eventNotice.hidden) {
+      eventNoticeTime -= dt;
+      if (eventNoticeTime <= 0) eventNotice.hidden = true;
+    }
     updateFindPresentation();
     if (!world.state.time.paused && !storyDirector.isActive() && gameplayPanel.hidden
       && !pointer && !pinchState && !view.placementType && !view.debug

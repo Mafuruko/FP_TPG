@@ -28,12 +28,18 @@ export const islandEventDefinitions = {
 };
 
 const crates = [
-  { art: 'closed', clue: 'It smells faintly of salt and dried fruit.', reward: { food: 14 } },
-  { art: 'closed', clue: 'Something glassy clicks inside the packing.', reward: { knowledge: 9 } },
-  { art: 'suspicious', clue: 'Damp paper is pressed between the boards.', reward: { knowledge: 8, food: 5 }, fever: true },
-  { art: 'damaged', clue: 'There are fresh gnaw marks around a split plank.', damage: 16 },
-  { art: 'closed', clue: 'Wax still seals the seams. The cargo stayed dry.', reward: { food: 19, knowledge: 15 } },
-  { art: 'suspicious', clue: 'Silk threads run from the hinge into a dark corner.', damage: 32, fever: true },
+  { art: 'closed', clue: 'It smells faintly of salt and dried fruit.', reward: { food: 14 },
+    story: 'Beneath the lid were little bundles of dried fruit, wrapped tight in sailcloth.' },
+  { art: 'closed', clue: 'Something glassy clicks inside the packing.', reward: { knowledge: 9 },
+    story: 'Inside, brass calipers and a glass lens lay tucked in dry straw. Someone had packed their tools with care.' },
+  { art: 'suspicious', clue: 'Damp paper is pressed between the boards.', reward: { knowledge: 8, food: 5 }, fever: true,
+    story: 'The lid peeled away in soggy strips. Under the damp packing were a notebook and a few sealed jars.' },
+  { art: 'damaged', clue: 'There are fresh gnaw marks around a split plank.', damage: 16,
+    story: 'A rat burst through the rotten packing and scurried into the grass. All it left behind were crumbs.' },
+  { art: 'closed', clue: 'Wax still seals the seams. The cargo stayed dry.', reward: { food: 19, knowledge: 15 },
+    story: 'The wax seal snapped. Below it lay sealed provisions and a bundle of charts, both dry after their journey.' },
+  { art: 'suspicious', clue: 'Silk threads run from the hinge into a dark corner.', damage: 32, fever: true,
+    story: 'Silk stretched across the hollow crate. A spider dropped from the hinge and vanished into a crack in the driftwood.' },
 ];
 
 export const islandEventTestOptions = [
@@ -66,6 +72,9 @@ export function createIslandEvents(world, hooks) {
     events.history.length = Math.min(events.history.length, historyLimit);
     hooks.announce(detail, options);
   };
+  function announceEvent(title, detail, { text = detail, expression = 'neutral', ...options } = {}) {
+    record(title, detail, { ...options, auron: { text, expression } });
+  }
 
   function shoreSite(seed) {
     shoreline ??= map.terrainGrid.flatMap((row, y) => row.flatMap((terrain, x) => {
@@ -88,11 +97,12 @@ export function createIslandEvents(world, hooks) {
     return reachable ? shoreline.find(({ tile }) => tile === reachable.target) : null;
   }
 
-  function reward(drops) {
-    return Object.entries(drops).map(([key, amount]) => {
+  function reward(drops, onlyStored = false) {
+    return Object.entries(drops).flatMap(([key, amount]) => {
       const before = resources.get(key);
       resources.add(key, amount);
-      return `${resources.get(key) - before} ${key === 'knowledge' ? 'Tech Points' : key.charAt(0).toUpperCase() + key.slice(1)}`;
+      const stored = resources.get(key) - before;
+      return onlyStored && !stored ? [] : [`${stored} ${key === 'knowledge' ? 'Tech Points' : key.charAt(0).toUpperCase() + key.slice(1)}`];
     }).join(' and ');
   }
 
@@ -131,12 +141,15 @@ export function createIslandEvents(world, hooks) {
         encounter.name = assets.generateVillager(seed, { stage: encounter.lifeStage }).name;
       }
       events.encounter = encounter;
-      record(definition.title, key === 'surge' ? 'A high tide left fresh driftwood on the beach.' : `${definition.title} spotted on the coast.`,
-        { encounterId: encounter.id });
+      announceEvent(definition.title, key === 'surge' ? 'A high tide left fresh driftwood on the beach.' : `${definition.title} spotted on the coast.`, {
+        encounterId: encounter.id, expression: 'mysterious',
+        ...(key === 'crates' ? { text: 'A crate just washed ashore. I wonder who packed it.' }
+          : key === 'raft' ? { text: 'A raft is drifting in. Someone’s made it to our shore.' } : {}),
+      });
     } else if (key === 'storm') {
       events.storm = { phase: 'warning', until: now + stormTiming.warning, previous: state.weather.current, strikes: 0, seed };
       world.climate.setWeather('cloudy');
-      record(definition.title, 'Auron: Dark clouds are gathering. Send villagers to a finished house or the camp before the storm hits.');
+      announceEvent(definition.title, 'A storm is coming. Send villagers to camp or a finished house.', { expression: 'worried' });
     } else if (key === 'bees') {
       let added = 0;
       for (const object of map.objects.filter(item => item.type === 'berry_bush' && state.objects[item.id].amount < 14).slice(0, 4)) {
@@ -145,39 +158,39 @@ export function createIslandEvents(world, hooks) {
         patch.amount += amount;
         added += amount;
       }
-      record(definition.title, added ? `Wild bees visited the berry bushes. ${added} berries ripened.` : 'Wild bees visited the berry bushes. The bushes are full.');
+      announceEvent(definition.title, added ? `Wild bees visited the berry bushes. ${added} berries ripened.` : 'Wild bees visited the berry bushes. The bushes are full.');
     } else if (key === 'spoilage') {
       events.decision = { id: `decision_${++events.serial}`, seed,
         amount: Math.min(12, Math.floor(state.resources.food * 0.12)) };
-      record(definition.title, 'Damp food needs sorting. Review it in the Island Journal.', { choiceId: events.decision.id });
+      announceEvent(definition.title, 'Damp food needs sorting. Review it in the Island Journal.', { choiceId: events.decision.id });
     } else if (key === 'insects') {
       const crop = state.crops.find(candidate => candidate.stage >= 2);
-      if (state.abilities.crop_protection) record(definition.title, 'Crop protection kept the insects out.');
+      if (state.abilities.crop_protection) announceEvent(definition.title, 'Crop protection kept the insects out.');
       else {
         crop.stage--;
         crop.growthAt = now + 22;
-        record(definition.title, 'Insects set back one crop. The plot can still recover.');
+        announceEvent(definition.title, 'Insects set back one crop. The plot can still recover.');
       }
     } else if (key === 'fever') {
       const sick = state.villagers.find(v => v.lifeStage === 'adult' && !v.illness);
       if (sick) hooks.inflictIllness(sick, 'island fever');
-      record(definition.title, `${sick.name} fell ill. A healer can help.`);
+      announceEvent(definition.title, `${sick.name} fell ill. A healer can help.`, { expression: 'worried' });
     } else if (key === 'foragers') {
       const bush = map.objects.find(item => item.type === 'berry_bush' && state.objects[item.id].amount > 3);
       state.objects[bush.id].amount -= 3;
-      record(definition.title, 'Wild foragers ate 3 berries from a bush. Other food sources are untouched.');
+      announceEvent(definition.title, 'Wild foragers got to a berry bush first. They ate 3 berries.');
     } else if (key === 'sunshine') {
       world.climate.setWeather('clear');
       for (const crop of state.crops.filter(plot => plot.growthAt > now).slice(0, 3)) {
         crop.growthAt = Math.max(now + 1, crop.growthAt - 5);
       }
-      record(definition.title, 'Sun broke through the clouds. Growing crops got a little extra warmth.');
+      announceEvent(definition.title, 'Sun broke through the clouds. Growing crops got a little extra warmth.');
     } else if (key === 'showers') {
       world.climate.setWeather('light_rain');
       for (const crop of state.crops.filter(plot => plot.growthAt > now).slice(0, 3)) {
         crop.growthAt = Math.max(now + 1, crop.growthAt - 5);
       }
-      record(definition.title, 'A light shower softened the soil and helped growing crops along.');
+      announceEvent(definition.title, 'A light shower softened the soil and helped growing crops along.');
     }
     events.cooldowns[key] = now + definition.cooldown * day;
     events.last = key;
@@ -205,7 +218,7 @@ export function createIslandEvents(world, hooks) {
       events.storm = null;
       world.climate.setWeather(storm.previous);
       const aftermath = [crop && !state.abilities.crop_protection ? 'One crop was set back.' : '', food ? `${food} Food spoiled.` : ''].filter(Boolean).join(' ');
-      record('Storm Cleared', `The storm has passed. ${aftermath || 'Supplies and crops are intact.'}`);
+      announceEvent('Storm Cleared', `The storm has passed. ${aftermath || 'Supplies and crops are intact.'}`);
       return;
     }
     if (storm.phase !== 'active' || now < storm.nextStrike || storm.strikes >= stormTiming.maxStrikes) return;
@@ -257,7 +270,7 @@ export function createIslandEvents(world, hooks) {
         member.needs.energy = Math.min(100, member.needs.energy + 8);
         member.reaction = { icon: 'love', expression: 'happy', until: now + 4 };
       }
-      record('First Harvest Gathering', 'The village celebrated its first ripe crop.');
+      announceEvent('First Harvest Gathering', 'The village celebrated its first ripe crop.', { expression: 'happy' });
       return { ok: true };
     }
     if (random() > eventChance) return { ok: false, message: 'The roll passed without an island event.' };
@@ -356,15 +369,24 @@ export function createIslandEvents(world, hooks) {
       const crate = crates[item.variant];
       events.openedCrate = { position: item.position, born: state.time.seconds };
       const investigator = visitor ?? state.villagers.find(v => v.lifeStage === 'adult' && v.id !== world.heldVillager);
+      const health = investigator?.needs.health;
+      const energy = investigator?.needs.energy;
       if (investigator && crate.damage) hooks.injure(investigator, crate.damage, 8, 'crate injury');
-      if (investigator && crate.fever) hooks.inflictIllness(investigator, 'crate exposure');
-      detail = [crate.reward ? `Recovered ${reward(crate.reward)}.` : 'The crate held spoiled cargo.', investigator && (crate.damage || crate.fever) ? `${investigator.name} was hurt or fell ill.` : ''].filter(Boolean).join(' ');
+      const sick = investigator && crate.fever && hooks.inflictIllness(investigator, 'crate exposure');
+      const hurt = investigator && crate.damage && (investigator.needs.health < health || investigator.needs.energy < energy);
+      const recovered = crate.reward && reward(crate.reward, true);
+      const effects = [recovered && `The village recovered ${recovered}.`,
+        hurt && `${investigator.name} was bitten.`, sick && `${investigator.name} fell ill after handling the crate.`].filter(Boolean).join(' ');
+      detail = effects || 'Nothing useful came of opening the crate.';
+      record(view.title, detail, { quiet: true });
+      return { detail, story: effects ? { title: 'Inside the Crate', text: `${crate.story} ${effects}`,
+        expression: hurt || sick ? 'worried' : 'happy' } : null };
     } else if (choice === 'welcome') detail = `${item.name} joined the village.`;
     else if (choice === 'help') detail = `The villagers helped ${item.name} reach the next safe shore.`;
     else if (choice === 'salvage') detail = `Salvaged ${reward({ wood: item.key === 'surge' ? 20 : 14 })} from the beach.`;
     else if (choice === 'study') detail = `The stone’s markings yielded ${reward({ knowledge: 8 })}.`;
     else detail = 'The villagers left the find for the next tide.';
-    record(view.title, detail);
+    record(view.title, detail, { quiet: choice === 'leave' });
     return { detail };
   }
 
