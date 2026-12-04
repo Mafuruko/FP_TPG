@@ -15,9 +15,9 @@ import { createUI } from './ui.js';
 import { createWorld, enableWildlifeDirector, suggestPlacement, updateIslandPreview, updateWorld } from './world.js';
 import { cameraWorldRect } from './wildlife-director.js';
 import { startGameplay } from './gameplay.js';
-import { construction, costLabel, landmarks } from './progression.js';
-import { advanceOffline, createIslandSaves, loadUnlocks, restoreVillage, saveUnlocks, wipeAllGameData } from './save.js';
-import { runDevAction } from './dev-tools.js';
+import { collectionHutIssue, construction, costLabel, landmarks } from './progression.js';
+import { createIslandSaves, loadUnlocks, restoreVillage, saveUnlocks, wipeAllGameData } from './save.js';
+import { createDevUnlockInput, DEV_EVENTS_PAGE, runDevAction } from './dev-tools.js';
 import { createMainMenu } from './main-menu.js';
 import { createIslandDraft, createStartingIsland } from './island-setup.js';
 import { loadPreferences, storePreferences } from './preferences.js';
@@ -76,12 +76,13 @@ const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 let gameplay;
 let wildlifeDirector;
 let activeSlot;
-let hiddenAt = null;
 let entry;
+let previewingSavedIsland = false;
 let scenicTime = 0;
 let returnCamera;
 const app = document.querySelector('main');
 const title = document.getElementById('title-screen');
+const loadingStatus = document.getElementById('island-loading');
 const gameplayPanel = document.getElementById('panel');
 const hud = ['studio-hud', 'hud-windows', 'panel', 'debug-panel', 'story-director'].map(id => document.getElementById(id));
 hud.push(document.querySelector('.bottom'));
@@ -96,6 +97,7 @@ const renderCamera = { ...camera };
 const cameraController = createCameraController(camera);
 const keyboardControls = 'input, select, textarea, [contenteditable], [role="tablist"], [role="listbox"], [role="slider"]';
 const devOnEntry = new URLSearchParams(location.search).get('debug') === '1';
+const enterDevCode = createDevUnlockInput();
 const view = {
   selectedVillager: null, selectedObject: null, debug: false, mode: 'menu', settings,
   overlays: new Set(), placementType: null, placement: null, movingSiteId: null,
@@ -235,7 +237,6 @@ function wipeAllAndRestart({ enterFresh = false } = {}) {
   clearPointer();
   touchPointers.clear();
   pinchState = null;
-  hiddenAt = null;
   activeSlot = undefined;
   setMode('menu');
   loadPreview();
@@ -330,6 +331,7 @@ function handleGameplayEvent(ev) {
     return;
   }
   if (ev.type === 'island_event_update') ui.refreshProfile();
+  if (ev.type === 'building' && ev.building.type === 'collection_hut') pendingAuronMilestones.delete('collectible_teaser');
   if (ev.type === 'research_output') {
     ui.researchProduced(ev.amount, ev.villager.name);
     return;
@@ -412,6 +414,7 @@ function handleGameplayEvent(ev) {
     triggerStory('colony_lost', ev);
   }
   const remarks = {
+    collectible_teaser: ['Something on the Beach', 'mysterious', 'See that shell near camp? Build a Collection Hut and we can start a collection. I’d like to see what else washes up.'],
     pregnancy: ['A Place at the Table', 'happy', 'A little one is on the way. A full pantry makes for a gentler welcome.'],
     first_steps: ['Small Steps', 'proud', 'Off they go! The whole island can wait. The nursery is a grand enough expedition today.'],
     adulthood: ['A New Generation', 'proud', 'The child who once fit in two hands can help hold up the whole village now.'],
@@ -434,8 +437,13 @@ function setMode(next) {
   ui.syncMusic();
 }
 
-function saveActive(now = Date.now()) {
-  return view.mode === 'playing' && saves.write(activeSlot, world.state, now);
+function showLoading(message = '') {
+  loadingStatus.textContent = message;
+  loadingStatus.hidden = !message;
+}
+
+function saveActive() {
+  return view.mode === 'playing' && saves.write(activeSlot, world.state);
 }
 
 function replaceIsland(save) {
@@ -446,7 +454,7 @@ function replaceIsland(save) {
   view.commandCue = view.interactionPreview = null;
   view.overlays.clear();
   storyDirector.reset();
-  restoreVillage(world, save ?? { state: structuredClone(pristine) });
+  if (!restoreVillage(world, save ?? { state: structuredClone(pristine) })) throw new Error('Island save could not be restored.');
   gameplay = startGameplay(world);
   gameplay.subscribe(ui.notify);
   gameplay.subscribeEvents(handleGameplayEvent);
@@ -457,7 +465,31 @@ function replaceIsland(save) {
 
 function loadPreview() {
   const latest = saves.recent();
-  replaceIsland(latest && saves.read(latest.id));
+  const save = latest && saves.read(latest.id);
+  previewingSavedIsland = Boolean(save);
+  try {
+    replaceIsland(save);
+    return '';
+  } catch (error) {
+    if (!previewingSavedIsland) throw error;
+    console.error('Island preview could not load.', error);
+    previewingSavedIsland = false;
+    replaceIsland();
+    return 'The saved island could not be previewed. Your saves are still available in Islands.';
+  }
+}
+
+function recoverIslandLoad(error) {
+  console.error('Island loading stopped.', error);
+  entry = undefined;
+  previewingSavedIsland = false;
+  activeSlot = undefined;
+  showLoading();
+  replaceIsland();
+  setMode('menu');
+  scenicTime = 0;
+  scenicCamera(0);
+  menu.show('islands', undefined, 'The island could not be opened. Your save was kept. You can try again or choose another slot.');
 }
 
 function openTitle(page = 'home') {
@@ -471,12 +503,11 @@ function openTitle(page = 'home') {
   pinchState = null;
   returnCamera = { ...screenToWorld(center(), renderCamera), zoom: renderCamera.zoom };
   activeSlot = undefined;
-  hiddenAt = null;
   setMode('menu');
   scenicTime = 0;
-  loadPreview();
+  const notice = loadPreview();
   scenicCamera(0);
-  menu.show(page);
+  menu.show(page, undefined, notice);
 }
 
 function enterIsland(id, draft, confirmOverwrite = false) {
@@ -487,14 +518,15 @@ function enterIsland(id, draft, confirmOverwrite = false) {
     const state = createStartingIsland(pristine, draft);
     if (!state) return false;
     save = { state, savedAt: Date.now() };
-    if (!saves.write(id, save.state, save.savedAt)) return false;
   }
   if (!save) return false;
   activeSlot = id;
+  previewingSavedIsland = false;
   entry = { save, from: screenToWorld(center(), renderCamera), zoom: renderCamera.zoom,
     elapsed: 0, duration: reducedMotion.matches ? 0.2 : 1.25, fresh: Boolean(draft) };
   title.inert = true;
   setMode('entering');
+  showLoading('Opening island…');
   return true;
 }
 
@@ -530,8 +562,6 @@ function advanceEntry(dt) {
   const progress = Math.min(1, entry.elapsed / entry.duration);
   if (progress >= 0.18 && !entry.loaded) {
     replaceIsland(entry.save);
-    entry.offline = entry.fresh ? 0 : advanceOffline(world, entry.save.savedAt);
-    world.state.time.paused = false;
     entry.loaded = true;
   }
   const t = smooth(progress);
@@ -541,9 +571,11 @@ function advanceEntry(dt) {
   camera.zoom = lerp(entry.zoom, endZoom, t);
   centerOn({ x: lerp(entry.from.x, villageCenter.x, t), y: lerp(entry.from.y, villageCenter.y, t) });
   if (progress < 1) return;
+  if (entry.fresh && !saves.write(activeSlot, world.state)) throw new Error('The new island could not be saved.');
   title.hidden = true;
-  const { offline, fresh } = entry;
+  const { fresh } = entry;
   entry = null;
+  showLoading();
   setMode('playing');
   auronCheckIns.reset();
   ui.refreshStatus();
@@ -559,10 +591,7 @@ function advanceEntry(dt) {
     ui.notify('A village decision is waiting.', { choiceId: world.state.islandEvents.decision.id });
   } else if (world.state.islandEvents?.storm?.phase === 'warning') {
     ui.notify('A storm is approaching. Send villagers to shelter.');
-  } else if (offline >= 10) {
-    ui.notify('Your villagers continued their routines while you were away.');
   }
-  saveActive();
 }
 
 function setFullscreen(enabled) {
@@ -607,27 +636,18 @@ function restoreFullscreen(event) {
 }
 document.addEventListener('click', restoreFullscreen, true);
 
-setInterval(() => { if (!document.hidden && hiddenAt === null) saveActive(); }, 5000);
-window.addEventListener('pagehide', () => { if (hiddenAt === null) saveActive(); });
+setInterval(() => { if (!document.hidden) saveActive(); }, 5000);
+window.addEventListener('pagehide', () => saveActive());
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) mixer.setHidden(true);
-  if (view.mode !== 'playing') {
-    if (!document.hidden) mixer.setHidden(false);
-    return;
-  }
+  last = performance.now();
+  mixer.setHidden(document.hidden);
+  if (view.mode !== 'playing') return;
   if (document.hidden) {
     cameraController.clearPanKeys();
     cancelCanvasGesture();
-    hiddenAt = Date.now();
-    saveActive(hiddenAt);
+    saveActive();
   } else {
-    if (hiddenAt !== null) {
-      if (!storyDirector.isBlocking()) advanceOffline(world, hiddenAt);
-      hiddenAt = null;
-      saveActive();
-    }
     soundscape.reset();
-    mixer.setHidden(false);
   }
 });
 
@@ -649,12 +669,8 @@ function command(position, sendToVillager = false) {
     ui.notify(assets.registry.get(hit.entity.assetId).name + ' · developer preview');
     return;
   }
-  if (hit?.hit === 'building' && hit.entity.type === 'family_house' && hit.entity.state === 'completed') {
-    ui.setMenu('family');
-    return;
-  }
-  if (hit?.hit === 'building' && (!villager || hit.entity.state === 'completed'
-    && ['research_hut', 'farm_building', 'school', 'collection_hut', 'healing_hut', 'crafting_hut', 'food_storage', 'supply_storage', 'animal_pen'].includes(hit.entity.type))) {
+  if (hit?.hit === 'building' && (!villager || !sendToVillager && hit.entity.state === 'completed'
+    && ['research_hut', 'collection_hut', 'farm_building', 'family_house', 'school', 'healing_hut', 'crafting_hut', 'food_storage', 'supply_storage', 'animal_pen'].includes(hit.entity.type))) {
     ui.showBuilding(hit.entity.id);
     return;
   }
@@ -669,7 +685,7 @@ function command(position, sendToVillager = false) {
       else if (hit.hit === 'grave') ui.showMemorial(hit.entity.id);
       else if (hit.hit === 'wildlife') ui.notify(hit.entity.assetId === 'wildlife_crab' ? 'Crabs are sometimes caught while fishing on the coast.'
         : 'Select or drop a villager onto wild animals to hunt (requires Hunting), or shelter them in an Animal Pen.');
-      else if (hit.hit === 'collectible') ui.notify('Drop a villager on this find to collect it.');
+      else if (hit.hit === 'collectible') ui.notify(collectionHutIssue(world.state) || 'Drop a villager on this find to collect it.');
       else if (hit.hit === 'encounter') openIslandEncounter(hit.entity.id);
       else if (hit.hit === 'object') {
         const details = foodSourceInfo(world, hit.entity);
@@ -961,6 +977,19 @@ for (const eventName of ['pointercancel', 'lostpointercapture']) canvas.addEvent
 });
 
 window.addEventListener('keydown', event => {
+  if (!event.repeat && !event.defaultPrevented && !event.isComposing && !event.ctrlKey && !event.metaKey && !event.altKey
+    && !event.target.closest?.(keyboardControls) && enterDevCode(event.key, event.timeStamp)) {
+    event.preventDefault();
+    unlocks.devMode = true;
+    saveUnlocks(storage, unlocks);
+    ui.syncDevLock();
+    if (view.mode === 'playing' && !storyDirector.isBlocking()) {
+      ui.setDebug(true);
+      ui.setDevPage(DEV_EVENTS_PAGE);
+      ui.notify('Dev Mode unlocked.');
+    }
+    return;
+  }
   if (view.mode !== 'playing') {
     if (event.key === 'Escape' && view.mode === 'menu') menu.closePanel();
     return;
@@ -1012,19 +1041,21 @@ document.addEventListener('focusin', event => {
 });
 
 setMode('menu');
-loadPreview();
+const previewNotice = loadPreview();
 scenicCamera(0);
-menu.show();
+menu.show('home', undefined, previewNotice);
 
 window.__ISLAND_DEV__ = {
   world, view, camera, renderCamera, cameraController, renderer, ui, storyDirector,
   selectVillager, panToTarget, panToObjective, triggerStory, wipeAllAndRestart,
-  runDevAction: id => runDevAction(id, world, view, {
+  runDevAction: (id, eventChoice) => runDevAction(id, world, view, {
     resetHud: () => ui.hudWindows.resetLayout(),
     openMenu: next => ui.setMenu(next),
     triggerStory,
     panToObjective,
     wipeAllData: () => wipeAllAndRestart({ enterFresh: true }),
+    selectedEvent: () => eventChoice,
+    openEventJournal: ui.openEventJournal,
   }),
 };
 
@@ -1032,17 +1063,30 @@ let last = performance.now();
 let lastStatus = 0;
 let lastPreview = 0;
 function frame(now) {
+  const mode = view.mode;
+  try {
+    drawFrame(now);
+    if (mode === 'entering' && view.mode === 'playing') saveActive();
+  } catch (error) {
+    if (mode !== 'entering' && !(mode === 'menu' && previewingSavedIsland)) throw error;
+    recoverIslandLoad(error);
+  }
+  last = now;
+  requestAnimationFrame(frame);
+}
+
+function drawFrame(now) {
   if (document.hidden) {
-    last = now;
-    requestAnimationFrame(frame);
     return;
   }
   const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
+  const playing = view.mode === 'playing';
   if (view.mode === 'menu') {
     scenicTime += dt;
     scenicCamera(scenicTime);
-  } else if (view.mode === 'entering') advanceEntry(dt);
-  else {
+  } else if (view.mode === 'entering') {
+    advanceEntry(dt);
+  } else {
     cameraController.update(dt);
     storyDirector.update(dt);
   }
@@ -1051,7 +1095,7 @@ function frame(now) {
   mixer.setListener(listener);
   wildlifeDirector.setView(cameraWorldRect(renderCamera, canvas.clientWidth, canvas.clientHeight));
   if (view.mode === 'menu') updateIslandPreview(world, dt);
-  else if (view.mode === 'playing' && !storyDirector.isBlocking()) updateWorld(world, dt);
+  else if (playing && view.mode === 'playing' && !storyDirector.isBlocking()) updateWorld(world, dt);
   soundscape.update(listener,
     { mode: view.mode, paused: world.state.time.paused || storyDirector.isBlocking(), speaking: voice.speaking });
   ui.duckMusic(dt, voice.speaking);
@@ -1094,7 +1138,5 @@ function frame(now) {
     ui.refreshQuestTracker();
     lastStatus = now;
   }
-  last = now;
-  requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

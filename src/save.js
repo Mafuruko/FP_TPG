@@ -1,9 +1,8 @@
-import { initializeWorldWildlife, syncStorageLimits, updateWorld } from './world.js';
+import { initializeWorldWildlife, syncStorageLimits } from './world.js';
 import { ensureStoryState } from './story.js';
 import { initializeTechnology } from './technology.js';
 
 const key = 'island-colony.village.v1';
-export const offlineLimit = 90;
 export const islandSlots = [1, 2, 3];
 const slotKey = id => `island-colony.slot.${id}.v1`;
 
@@ -153,13 +152,29 @@ export function saveVillage(world, storage, now = Date.now()) {
 }
 
 export function restoreVillage(world, save) {
-  if (!save || save.state.world?.mapId !== world.state.world.mapId) return false;
+  if (!save || save.state.world?.mapId !== world.assets.terrain.id) return false;
   const resources = world.state.resources;
   Object.assign(resources, save.state.resources);
   for (const field of Object.keys(world.state)) {
     if (!Object.hasOwn(save.state, field)) delete world.state[field];
   }
   Object.assign(world.state, save.state, { resources });
+  const tilePoint = tile => Number.isInteger(tile?.x) && Number.isInteger(tile?.y);
+  for (const villager of world.state.villagers) {
+    if (!villager.route.every(tilePoint)) {
+      villager.route = [];
+      villager.currentTask = null;
+      villager.previousStep = null;
+      if (villager.work?.phase === 'deliver') {
+        // The pending haul is still at its source. Release it for the next work cycle.
+        villager.work = null;
+        villager.appearance.heldObject = 'none';
+      }
+    }
+  }
+  for (const animal of world.state.wildlife) {
+    if (!Array.isArray(animal.route) || !animal.route.every(tilePoint)) animal.route = [];
+  }
   syncStorageLimits(world);
   initializeTechnology(world.state);
   ensureStoryState(world.state);
@@ -169,13 +184,4 @@ export function restoreVillage(world, save) {
   world.shoreRipples = [];
   initializeWorldWildlife(world);
   return true;
-}
-
-export function advanceOffline(world, savedAt, now = Date.now()) {
-  if (world.state.time.paused) return 0;
-  const elapsed = Math.max(0, Math.min(offlineLimit, (now - savedAt) / 1000));
-  for (let remaining = elapsed; remaining > 0; remaining -= 0.25) {
-    updateWorld(world, Math.min(0.25, remaining), { online: false });
-  }
-  return elapsed;
 }

@@ -340,7 +340,7 @@ function updateWildlife(world, time, wildlifeHazards) {
   }
 }
 
-export function updateWorld(world, delta, { online = true } = {}) {
+export function updateWorld(world, delta) {
   const { time, villagers } = world.state;
   const elapsed = delta * time.speed;
   if (time.paused || elapsed <= 0) return;
@@ -376,8 +376,8 @@ export function updateWorld(world, delta, { online = true } = {}) {
     recordGroundTravel(world, villager, before, elapsed);
   }
   resolveVillagerSpacing(world, elapsed);
-  world.gameplay?.advance(elapsed, { online });
-  updateWildlife(world, elapsed, online);
+  world.gameplay?.advance(elapsed);
+  updateWildlife(world, elapsed, true);
 }
 
 export function updateIslandPreview(world, elapsed) {

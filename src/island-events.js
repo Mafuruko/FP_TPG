@@ -7,6 +7,9 @@ const day = CLOCK_CONFIG.dayLengthSeconds;
 const historyLimit = 30;
 const encounterDays = 3;
 const stormTiming = { warning: 18, duration: 39, firstStrike: 6, strikeInterval: 14, maxStrikes: 2 };
+const eventChance = 0.78;
+const crateVariants = [0, 0, 0, 1, 1, 2, 2, 3, 4, 5];
+const raftStages = ['adult', 'adult', 'adult', 'adult', 'child', 'child', 'elder', 'baby'];
 
 export const islandEventDefinitions = {
   crates: { title: 'Mystery Crate', weight: 30, day: 3, cooldown: 4, asset: 'mystery_crate' },
@@ -31,6 +34,13 @@ const crates = [
   { art: 'damaged', clue: 'There are fresh gnaw marks around a split plank.', damage: 16 },
   { art: 'closed', clue: 'Wax still seals the seams. The cargo stayed dry.', reward: { food: 19, knowledge: 15 } },
   { art: 'suspicious', clue: 'Silk threads run from the hinge into a dark corner.', damage: 32, fever: true },
+];
+
+export const islandEventTestOptions = [
+  ...Object.entries(islandEventDefinitions).map(([id, { title }]) => ({ id, title })),
+  ...['Preserved supplies', 'Research instruments', 'Weathered notes', 'Rotten cargo', 'Rare sealed cargo', 'Spider crate']
+    .map((title, variant) => ({ id: `crates:${variant}`, title: `Crate · ${title}` })),
+  ...[...new Set(raftStages)].map(stage => ({ id: `raft:${stage}`, title: `Raft · ${stage}` })),
 ];
 
 export function encounterArt(item) {
@@ -86,21 +96,24 @@ export function createIslandEvents(world, hooks) {
     }).join(' and ');
   }
 
-  function eligible(key, definition) {
-    if (!definition || definition.day > state.time.day || events.cooldowns[key] > state.time.seconds) return false;
-    if (definition.asset && (!assets.eventAssets[definition.asset] || events.encounter)) return false;
-    if (key === 'insects') return state.crops.some(crop => crop.stage >= 2);
-    if (key === 'sunshine') return state.weather.current !== 'clear';
-    if (key === 'showers') return state.weather.current === 'clear' && state.crops.some(plot => plot.growthAt > state.time.seconds);
-    if (key === 'foragers') return map.objects.some(item => item.type === 'berry_bush' && state.objects[item.id].amount > 3);
-    if (key === 'bees') return map.objects.some(item => item.type === 'berry_bush' && state.objects[item.id].amount < 14);
-    if (key === 'spoilage') return state.resources.food > 30;
-    if (key === 'fever') return state.villagers.length >= 3 && state.villagers.some(v => v.lifeStage === 'adult' && !v.illness);
-    if (key === 'discovery') return state.buildings.some(site => site.type === 'research_hut' && site.state === 'completed');
-    return key !== 'storm' || state.villagers.length >= 2 && !events.storm;
+  function eventIssue(key, force = false) {
+    const definition = islandEventDefinitions[key];
+    if (!Object.hasOwn(islandEventDefinitions, key)) return 'Choose an island event.';
+    if (!force && (definition.day > state.time.day || events.cooldowns[key] > state.time.seconds)) return 'This event is still on cooldown or too early.';
+    if (definition.asset && !assets.eventAssets[definition.asset]) return 'This event’s artwork is unavailable.';
+    if (key === 'insects' && !state.crops.some(crop => crop.stage >= 2)) return 'Grow a crop past its first stage.';
+    if (key === 'sunshine' && state.weather.current === 'clear') return 'Set cloudy or rainy weather first.';
+    if (key === 'showers' && (state.weather.current !== 'clear' || !state.crops.some(plot => plot.growthAt > state.time.seconds))) return 'Use clear weather and plant a growing crop first.';
+    if (key === 'foragers' && !map.objects.some(item => item.type === 'berry_bush' && state.objects[item.id].amount > 3)) return 'Refill a wild berry bush first.';
+    if (key === 'bees' && !map.objects.some(item => item.type === 'berry_bush' && state.objects[item.id].amount < 14)) return 'Harvest some wild berries first.';
+    if (key === 'spoilage' && state.resources.food <= 30) return 'Stock more than 30 Food first.';
+    if (key === 'fever' && ((!force && state.villagers.length < 3) || !state.villagers.some(v => v.lifeStage === 'adult' && !v.illness))) return 'A healthy adult is needed.';
+    if (key === 'discovery' && !force && !state.buildings.some(site => site.type === 'research_hut' && site.state === 'completed')) return 'Finish a Research Hut first.';
+    if (key === 'storm' && state.villagers.length < 2) return 'At least two villagers are needed.';
+    return null;
   }
 
-  function begin(key) {
+  function begin(key, variant) {
     const definition = islandEventDefinitions[key];
     const now = state.time.seconds;
     const seed = Math.floor(random() * 0x7fffffff);
@@ -110,11 +123,10 @@ export function createIslandEvents(world, hooks) {
       const encounter = { id: `encounter_${++events.serial}`, key, seed, tile: site.tile,
         position: tileToWorld(site.tile, size), ocean: site.ocean, born: now, expires: now + encounterDays * day };
       if (key === 'crates') {
-        const pool = [0, 0, 0, 1, 1, 2, 2, 3, 4, 5];
-        encounter.variant = pool[Math.floor(random() * pool.length)];
+        encounter.variant = variant === undefined ? crateVariants[Math.floor(random() * crateVariants.length)] : Number(variant);
       }
       if (key === 'raft') {
-        encounter.lifeStage = ['adult', 'adult', 'adult', 'adult', 'child', 'child', 'elder', 'baby'][Math.floor(random() * 8)];
+        encounter.lifeStage = variant ?? raftStages[Math.floor(random() * raftStages.length)];
         encounter.sex = random() < 0.5 ? 'female' : 'male';
         encounter.name = assets.generateVillager(seed, { stage: encounter.lifeStage }).name;
       }
@@ -172,14 +184,10 @@ export function createIslandEvents(world, hooks) {
     return true;
   }
 
-  function stormTick(online, elapsed) {
+  function stormTick() {
     const storm = events.storm;
     if (!storm) return;
     const now = state.time.seconds;
-    if (!online && storm.phase === 'warning') {
-      storm.until += elapsed;
-      return;
-    }
     if (storm.phase === 'warning' && now >= storm.until) {
       Object.assign(storm, { phase: 'active', activeAt: now, until: now + stormTiming.duration, nextStrike: now + stormTiming.firstStrike });
       world.climate.setWeather('heavy_rain');
@@ -187,20 +195,20 @@ export function createIslandEvents(world, hooks) {
     }
     if (storm.phase === 'active' && now >= storm.until) {
       const crop = state.crops.find(candidate => candidate.stage >= 2);
-      if (online && crop && !state.abilities.crop_protection) {
+      if (crop && !state.abilities.crop_protection) {
         crop.stage--;
         crop.growthAt = now + 27;
       }
-      const food = online && !world.state.buildings.some(site => site.type === 'food_storage' && site.state === 'completed')
+      const food = !world.state.buildings.some(site => site.type === 'food_storage' && site.state === 'completed')
         ? Math.min(8, Math.max(0, state.resources.food - 18)) : 0;
       if (food) resources.remove('food', food);
       events.storm = null;
       world.climate.setWeather(storm.previous);
-      const aftermath = [online && crop && !state.abilities.crop_protection ? 'One crop was set back.' : '', food ? `${food} Food spoiled.` : ''].filter(Boolean).join(' ');
+      const aftermath = [crop && !state.abilities.crop_protection ? 'One crop was set back.' : '', food ? `${food} Food spoiled.` : ''].filter(Boolean).join(' ');
       record('Storm Cleared', `The storm has passed. ${aftermath || 'Supplies and crops are intact.'}`);
       return;
     }
-    if (!online || storm.phase !== 'active' || now < storm.nextStrike || storm.strikes >= stormTiming.maxStrikes) return;
+    if (storm.phase !== 'active' || now < storm.nextStrike || storm.strikes >= stormTiming.maxStrikes) return;
     storm.nextStrike = now + stormTiming.strikeInterval;
     storm.strikes++;
     const exposed = state.villagers.filter(v => v.lifeStage !== 'baby' && v.id !== world.heldVillager
@@ -217,32 +225,80 @@ export function createIslandEvents(world, hooks) {
     record('Lightning Strike', `${target.name} was struck by lightning.`);
   }
 
-  function tick({ online = true, elapsed = 0 } = {}) {
+  function activeEventIssue() {
+    if (events.encounter) return 'Resolve the shoreline encounter first.';
+    if (events.decision) return 'Resolve the pending decision first.';
+    if (events.storm) return 'Wait for the current storm to pass.';
+    if (!state.villagers.length) return 'There are no villagers on this island.';
+    return null;
+  }
+
+  function scheduleIssue() {
+    return activeEventIssue() || (state.time.day < 3 ? 'Random events start on Day 3.'
+      : getSurvivalStage(world) < 2 ? 'Unlock Healing and either complete the first cure or restore the Garden.' : null);
+  }
+
+  function candidateEvents() {
+    return Object.entries(islandEventDefinitions).filter(([key]) => key !== events.last && !eventIssue(key));
+  }
+
+  function harvestReady() {
+    return !events.celebrated && state.crops.some(crop => crop.stage === 3);
+  }
+
+  function roll() {
     const now = state.time.seconds;
-    stormTick(online, elapsed);
-    if (events.openedCrate && now - events.openedCrate.born >= 1.55) delete events.openedCrate;
-    if (!online && events.encounter) events.encounter.expires += elapsed;
-    if (events.encounter && now >= events.encounter.expires && online) {
-      record('The Tide Turned', `${islandEventDefinitions[events.encounter.key].title} is gone from the beach.`);
-      events.encounter = null;
-    }
-    if (!online || now < events.next) return;
     events.next = now + day * (1.4 + random() * 0.6);
-    if (getSurvivalStage(world) < 2 || state.time.day < 3 || !state.villagers.length || events.storm || events.encounter || events.decision) return;
-    if (!events.celebrated && state.crops.some(crop => crop.stage === 3)) {
+    const issue = scheduleIssue();
+    if (issue) return { ok: false, message: issue };
+    if (harvestReady()) {
       events.celebrated = true;
       for (const member of state.villagers.filter(v => !v.work && !v.route.length).slice(0, 4)) {
         member.needs.energy = Math.min(100, member.needs.energy + 8);
         member.reaction = { icon: 'love', expression: 'happy', until: now + 4 };
       }
       record('First Harvest Gathering', 'The village celebrated its first ripe crop.');
-      return;
+      return { ok: true };
     }
-    if (random() > 0.78) return;
-    const choices = Object.entries(islandEventDefinitions).filter(([key, definition]) => key !== events.last && eligible(key, definition));
+    if (random() > eventChance) return { ok: false, message: 'The roll passed without an island event.' };
+    const choices = candidateEvents();
     let roll = random() * choices.reduce((sum, [, definition]) => sum + definition.weight, 0);
     const choice = choices.find(([, definition]) => (roll -= definition.weight) < 0);
-    if (choice && begin(choice[0])) events.next = now + day * (2.5 + random() * 1.4);
+    if (!choice) return { ok: false, message: 'No events are eligible at the moment.' };
+    if (!begin(choice[0])) return { ok: false, message: 'The chosen event has no reachable shoreline site.' };
+    events.next = now + day * (2.5 + random() * 1.4);
+    return { ok: true };
+  }
+
+  function tick() {
+    const now = state.time.seconds;
+    stormTick();
+    if (events.openedCrate && now - events.openedCrate.born >= 1.55) delete events.openedCrate;
+    if (events.encounter && now >= events.encounter.expires) {
+      record('The Tide Turned', `${islandEventDefinitions[events.encounter.key].title} is gone from the beach.`);
+      events.encounter = null;
+    }
+    if (now >= events.next) roll();
+  }
+
+  function odds() {
+    const issue = scheduleIssue();
+    const seconds = Math.max(0, Math.ceil(events.next - state.time.seconds));
+    if (issue) return { issue, seconds, baseChance: eventChance, outcomes: [] };
+    if (harvestReady()) return { seconds, baseChance: eventChance, outcomes: [{ title: 'First Harvest Gathering', chance: 1 }] };
+    const choices = candidateEvents();
+    const total = choices.reduce((sum, [, definition]) => sum + definition.weight, 0);
+    const outcomes = choices.map(([, { title, weight }]) => ({ title, chance: eventChance * weight / total }))
+      .sort((a, b) => b.chance - a.chance);
+    return { seconds, baseChance: eventChance, outcomes, issue: total ? '' : 'No events are eligible at the moment.' };
+  }
+
+  function testEvent(option) {
+    if (!islandEventTestOptions.some(({ id }) => id === option)) return { ok: false, message: 'Choose an island event.' };
+    const [key, variant] = option.split(':');
+    const issue = activeEventIssue() || eventIssue(key, true);
+    if (issue) return { ok: false, message: issue };
+    return begin(key, variant) ? { ok: true } : { ok: false, message: 'No reachable shoreline site is available.' };
   }
 
   function inspect(id, investigator) {
@@ -312,6 +368,8 @@ export function createIslandEvents(world, hooks) {
     return { detail };
   }
 
-  return { tick, inspect, resolve, start: key => getSurvivalStage(world) >= 2 && !events.storm && !events.encounter && !events.decision
-    && eligible(key, islandEventDefinitions[key]) && begin(key) };
+  return { tick, inspect, resolve, odds, testEvent, rollNow() {
+    const issue = scheduleIssue();
+    return issue ? { ok: false, message: issue } : roll();
+  }, start: key => getSurvivalStage(world) >= 2 && !activeEventIssue() && !eventIssue(key) && begin(key) };
 }

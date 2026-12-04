@@ -4,7 +4,7 @@ import { recentFoodTrend } from './food-economy.js';
 import { tileToWorld, walkable, worldToTile } from './geometry.js';
 import { debugOptions, svgUrl } from './render.js';
 import { buildingPoints } from './world.js';
-import { buildingRequirement, buildingRules, construction, costLabel, economy, landmarks, nearbyBuilding, storageBonus } from './progression.js';
+import { buildingRequirement, buildingRules, collectionHutIssue, construction, costLabel, economy, landmarks, nearbyBuilding, storageBonus } from './progression.js';
 import { needStatus, quirkBenefits, recolorSvgToGold, skillBenefits, skillProgress,
   villagerPortraitExpression, villagerQuirks, villagerSkills } from './villagers.js';
 import { hasInheritedCurls, inheritedAppearance } from './villager-genetics.js';
@@ -26,6 +26,7 @@ const element = id => document.getElementById(id);
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const img = (svg, css) => `<img class="${css}" src="${escape(svgUrl(svg))}" alt="">`;
+const buildingFeatureMenus = { research_hut: 'research', collection_hut: 'collection', farm_building: 'farm', family_house: 'family' };
 const names = {
   villagers: 'Villagers', buildings: 'Buildings', research: 'Research',
   collection: 'Collection Book', settings: 'Settings', save: 'Save & Load',
@@ -106,6 +107,7 @@ export function createUI(world, view, actions) {
   let menu = null;
   let memorialId;
   let activeSiteId;
+  let featureSiteId;
   let familyReadiness = '';
   let collectionDetail = null;
   let collectionTab = 'seashell';
@@ -365,6 +367,7 @@ export function createUI(world, view, actions) {
   bindClockNodes();
 
   function refreshStatus() {
+    syncDevEventOdds();
     resources.forEach(syncResourceCounter);
     const { daily, reserve, status } = foodSecurity(state);
     const season = computeSeasonState(state.time.day);
@@ -559,8 +562,13 @@ export function createUI(world, view, actions) {
       <small class="villager-roster-status"></small></span></button>`).join('')}</div>${renderPager(villagerPage, totalPages, 'vil-page')}`;
   }
 
+  function needsResearchHut() {
+    return !state.buildings.some(site => site.type === 'research_hut' && site.state === 'completed');
+  }
+
   function renderBuildings() {
-    const buildableList = assets.buildings.filter(b => Boolean(construction[b.type]));
+    const buildableList = assets.buildings.filter(b => Boolean(construction[b.type]))
+      .sort((a, b) => Number(b.type === 'research_hut') - Number(a.type === 'research_hut'));
     const list = buildingFilter === 'buildable' ? buildableList : assets.buildings;
     if (!list.some(b => b.type === buildingType)) {
       buildingType = list[0].type;
@@ -576,17 +584,26 @@ export function createUI(world, view, actions) {
     const cost = construction[definition.type];
     const canAfford = cost ? world.resources.canAfford(cost) : false;
     const lock = buildingRequirement(state, definition.type);
+    const needsCampfire = !state.worldFlags.light_campfire;
+    const priority = !needsCampfire && buildingFilter === 'buildable' && needsResearchHut()
+      ? (state.buildings.some(site => site.type === 'research_hut') ? 'Finish first' : 'Build first')
+      : '';
 
     const sitesPerPage = 4;
     const totalSitePages = Math.max(1, Math.ceil(state.buildings.length / sitesPerPage));
     buildingSitePage = Math.max(0, Math.min(totalSitePages - 1, buildingSitePage));
     const siteSlice = state.buildings.slice(buildingSitePage * sitesPerPage, buildingSitePage * sitesPerPage + sitesPerPage);
 
-    return `<div class="compact-toolbar">
+    return `${needsCampfire ? `<section class="compact-card">
+      <h3 class="gu-h">Light the Campfire First</h3>
+      <p class="compact-desc">Gather ${landmarks.light_campfire.cost.wood} Wood, then drop an adult on the stone ring to unlock construction.</p>
+      ${btn('Show Campfire', { icon: 'work', v: 'g', act: 'pan-campfire' })}
+    </section>` : ''}
+    <div class="compact-toolbar">
       <div class="compact-tabs" role="tablist">
         <button type="button" class="gu-btn ${buildingFilter === 'buildable' ? 'g' : 's'} compact-tab" data-act="bld-filter" data-arg="buildable">Build (${buildableList.length})</button>
         <button type="button" class="gu-btn ${buildingFilter === 'all' ? 'g' : 's'} compact-tab" data-act="bld-filter" data-arg="all">Gallery (${assets.buildings.length})</button>
-        <button type="button" class="gu-btn ${view.pathMode ? 'p' : 's'} compact-tab" data-act="toggle-path">${view.pathMode ? 'Exit Path' : 'Path (1W)'}</button>
+        <button type="button" class="gu-btn ${view.pathMode ? 'p' : 's'} compact-tab" data-act="toggle-path" ${needsCampfire ? 'disabled' : ''}>${view.pathMode ? 'Exit Path' : 'Path (1W)'}</button>
       </div>
       <span class="compact-meta-badge">Sites: ${state.buildings.length}</span>
     </div>
@@ -596,7 +613,9 @@ export function createUI(world, view, actions) {
         <div class="bld-card-meta">
           <div class="bld-card-head">
             <h3>${escape(definition.name)}</h3>
-            <span class="compact-chip">${asset.footprint.width}×${asset.footprint.height}</span>
+            ${priority && definition.type === 'research_hut'
+              ? `<span class="compact-chip bld-priority">${priority}</span>`
+              : `<span class="compact-chip">${asset.footprint.width}×${asset.footprint.height}</span>`}
           </div>
           <p class="compact-desc">${escape(buildingRules[definition.type]?.effect || 'Restore this landmark on the island.')}</p>
           ${buildingRules[definition.type]?.storage ? `<p class="compact-desc">Capacity: +${costLabel(storageBonus(assets, definition.type))}</p>` : ''}
@@ -617,7 +636,8 @@ export function createUI(world, view, actions) {
     <div class="bld-picker-grid">${list.map(b => `
       <button type="button" class="gu-btn ${b.type === definition.type ? 'g' : 's'} bld-pick-btn" data-act="bld-select" data-arg="${b.type}">
         <span class="bld-pick-name">${escape(b.name)}</span>
-        ${construction[b.type] ? `<small class="bld-pick-tag">${buildingRequirement(state, b.type) ? 'Locked' : `${construction[b.type].wood}W · ${construction[b.type].stone}S`}</small>` : '<small class="bld-pick-tag">Landmark</small>'}
+        ${priority && b.type === 'research_hut' && definition.type !== b.type ? `<small class="bld-pick-tag bld-priority">${priority}</small>`
+          : construction[b.type] ? `<small class="bld-pick-tag">${buildingRequirement(state, b.type) ? 'Locked' : `${construction[b.type].wood}W · ${construction[b.type].stone}S`}</small>` : '<small class="bld-pick-tag">Landmark</small>'}
       </button>`).join('')}</div>
     ${state.buildings.length ? `<div class="compact-section-head">Active sites</div>
       <div class="site-pills">${siteSlice.map(site => {
@@ -716,21 +736,34 @@ export function createUI(world, view, actions) {
         <div class="pen-list">${animalList}</div>
       </div>`;
     }
-    const refundRate = destroyRefundRate(state);
-    const refundCost = Object.fromEntries(Object.entries(construction[site.type] || {})
-      .map(([k, v]) => [k, Math.floor(v * refundRate)]).filter(([, v]) => v > 0));
-    const destroyLabel = refundRate > 0 ? `Destroy (up to ${costLabel(refundCost)})` : 'Destroy (0% refund)';
-    const manageButtons = `<div class="row site-manage-actions">
-      <button type="button" class="gu-btn s" data-act="move-site" data-arg="${site.id}">Move (Free)</button>
-      <button type="button" class="gu-btn d" data-act="destroy-site" data-arg="${site.id}">${escape(destroyLabel)}</button>
-    </div>`;
     return `<div class="compact-card building-detail">
       <div class="bld-card-top"><div class="bld-preview-box">${img(definition.states[site.state].svg(), 'bld-thumb')}</div>
       <div class="bld-card-meta"><h3>${escape(definition.name)}</h3><p id="site-build-progress">${complete ? 'Complete' : (site.progress * 25) + '% built'}</p>
       <p>${escape(buildingRules[site.type].effect)}</p></div></div>
       ${!complete ? `<p><b id="site-builder-count">${workers.length}</b>/2 builders · ${escape(costLabel(construction[site.type]))} committed</p>` : ''}
-      ${manageButtons}
+      ${renderSiteActions(site)}
       ${actions}</div>`;
+  }
+
+  function renderSiteActions(site) {
+    const refundRate = destroyRefundRate(state);
+    const refund = Object.fromEntries(Object.entries(construction[site.type])
+      .map(([resource, amount]) => [resource, Math.floor(amount * refundRate)]).filter(([, amount]) => amount > 0));
+    const label = refundRate > 0 ? `Demolish (up to ${costLabel(refund)})` : 'Demolish (0% refund)';
+    return `<div class="row site-manage-actions">
+      <button type="button" class="gu-btn s" data-act="move-site" data-arg="${site.id}">Move (Free)</button>
+      <button type="button" class="gu-btn d" data-act="destroy-site" data-arg="${site.id}">${escape(label)}</button>
+    </div>`;
+  }
+
+  function renderFeatureSiteActions() {
+    const site = state.buildings.find(item => item.id === featureSiteId && item.state === 'completed');
+    if (!site || buildingFeatureMenus[site.type] !== menu) return '';
+    const { name } = assets.buildings.find(definition => definition.type === site.type);
+    return `<details class="compact-card profile-details" data-manage-site="${site.id}">
+      <summary>Manage ${escape(name)}</summary>
+      ${renderSiteActions(site)}
+    </details>`;
   }
 
   function renderResearch() {
@@ -787,6 +820,17 @@ export function createUI(world, view, actions) {
   }
 
   function renderBook() {
+    const issue = collectionHutIssue(state);
+    const foundation = issue && state.buildings.find(site => site.type === 'collection_hut');
+    const teaser = issue && state.activeCollectibles[0];
+    const unlock = issue ? `<section class="compact-card">
+      <p class="compact-desc">${issue}${state.worldFlags.light_campfire ? '' : ' Light the campfire to unlock the building.'}</p>
+      <div class="gu-row">
+        ${foundation ? btn('View Foundation', { icon: 'build', v: 's', act: 'open-site', arg: foundation.id })
+          : btn('Build Collection Hut', { icon: 'build', v: 's', act: 'open-collection-build' })}
+        ${teaser ? btn('Show Shell', { icon: 'discovery', v: 's', act: 'pan-teaser' }) : ''}
+      </div>
+    </section>` : '';
     const totalDiscovered = assets.collectibles.filter(c => state.collectionProgress[c.id]?.discovered).length;
     const totalCount = assets.collectibles.length;
     const items = assets.collectibles.filter(c => c.category === collectionTab);
@@ -798,7 +842,7 @@ export function createUI(world, view, actions) {
     const isFound = Boolean(progressEntry?.discovered);
     const pct = Math.round((totalDiscovered / Math.max(1, totalCount)) * 100);
 
-    return `<div class="compact-toolbar">
+    return `${unlock}<div class="compact-toolbar">
       <div class="col-tabs" role="tablist">${collectionTabs.map(([id, label]) => {
         const catItems = assets.collectibles.filter(c => c.category === id);
         const catFound = catItems.filter(c => state.collectionProgress[c.id]?.discovered).length;
@@ -826,7 +870,7 @@ export function createUI(world, view, actions) {
           <h3>${isFound ? escape(selected.name) : 'Undiscovered Find'}</h3>
           <span class="compact-chip rarity-chip-${selected.rarity}">${escape(selected.rarity)}</span>
         </div>
-        <p class="compact-desc">${isFound ? escape(selected.description) : 'Drop a villager onto a live sparkle on the island to discover this item.'}</p>
+        <p class="compact-desc">${isFound ? escape(selected.description) : issue ? '' : 'Drop a villager onto a sparkle to discover this item.'}</p>
         <p class="compact-footnote">${isFound
           ? `Zone: ${escape((selected.spawn.zoneTags?.[0] || 'island').replaceAll('_', ' '))} · Day ${progressEntry.firstDiscoveredAt ?? '—'} · Found ×${progressEntry.discoveryCount}`
           : `Habitat hint: ${escape((selected.spawn.zoneTags?.[0] || 'island').replaceAll('_', ' '))}`}</p>
@@ -1072,7 +1116,7 @@ export function createUI(world, view, actions) {
         return `<div class="family-readiness-row"><b>${escape(a.name)} &amp; ${escape(b.name)}</b>
           <div>${relationship} · ${escape(issue || label)}${reserve ? ` · ${state.resources.food}/${reserve} Food` : ''}</div></div>`;
       }).join('') || '<p>Eligible adult pairs appear here as the village grows.</p>'}
-      <details class="profile-details"><summary>How to start a family</summary>
+      <details class="profile-details family-help"><summary>How to start a family</summary>
         <p>Drag one adult onto the other, or select one and Shift-click the other. Keep 1.25 days of food in reserve.</p>
       </details>
       ${settler.issue ? `<p>${escape(settler.issue)}</p>` : btn('Welcome a settler', { icon: 'villagers', v: 's', act: 'welcome-settler' })}
@@ -1130,10 +1174,12 @@ export function createUI(world, view, actions) {
     const active = document.activeElement;
     const key = content.contains(active) && active.dataset.act;
     const scroll = content.scrollTop;
-    const openHelp = menu === 'family' && content.querySelector('details.profile-details')?.open;
+    const openHelp = menu === 'family' && content.querySelector('.family-help')?.open;
+    const openManagement = content.querySelector('details[data-manage-site][open]')?.dataset.manageSite;
     const focusId = content.contains(active) && active.id;
-    content.innerHTML = views[menu]();
-    if (openHelp && menu === 'family') content.querySelector('details.profile-details').open = true;
+    content.innerHTML = renderFeatureSiteActions() + views[menu]();
+    if (openHelp && menu === 'family') content.querySelector('.family-help').open = true;
+    if (openManagement === featureSiteId) content.querySelector('details[data-manage-site]')?.setAttribute('open', '');
     content.scrollTop = scroll;
     if (key) [...content.querySelectorAll('[data-act]')].find(button =>
       button.dataset.act === key && button.dataset.arg === active.dataset.arg)?.focus({ preventScroll: true });
@@ -1142,10 +1188,15 @@ export function createUI(world, view, actions) {
     hudWindows.syncWidget('menu');
   }
 
-  function setMenu(next, focus = true) {
-    const changed = next !== menu;
+  function setMenu(next, focus = true, { siteId, building } = {}) {
+    const changed = next !== menu || siteId !== featureSiteId;
     menu = next;
+    featureSiteId = siteId;
     if (changed) {
+      if (next === 'buildings' && (building || needsResearchHut())) {
+        buildingFilter = 'buildable';
+        buildingType = building || 'research_hut';
+      }
       content.scrollTop = 0;
       element('panel-notice').textContent = '';
       if (next) toasts.replaceChildren();
@@ -1344,6 +1395,25 @@ export function createUI(world, view, actions) {
     hudWindows.syncWidget('dev');
   }
 
+  function syncDevEventOdds() {
+    if (!view.debug || devTab !== 'actions') return;
+    const panel = element('dev-event-odds');
+    if (!panel?.parentElement.open || !world.gameplay) return;
+    const { seconds, baseChance, issue, outcomes } = world.gameplay.islandEvents.odds();
+    const remaining = `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+    const signature = JSON.stringify([remaining, issue, outcomes]);
+    if (signature === panel.dataset.odds) return;
+    panel.dataset.odds = signature;
+    panel.innerHTML = `<p class="dev-note">Next check in ${remaining} at 1×. An eligible random check has a ${Math.round(baseChance * 100)}% chance to draw an event.</p>
+      ${issue ? `<p class="dev-note">${escape(issue)}</p>` : `<ul>${outcomes.map(({ title, chance }) =>
+        `<li>${escape(title)} · ${(chance * 100).toFixed(1)}%</li>`).join('')}</ul>`}`;
+  }
+
+  function openEventJournal() {
+    journalTab = 'events';
+    setMenu('journal');
+  }
+
   function setDevTab(next) {
     devTab = next;
     for (const name of ['actions', 'overlays', 'inspector']) {
@@ -1414,6 +1484,7 @@ export function createUI(world, view, actions) {
     if (event.target.matches?.('details')) hudWindows.syncWidget('menu');
   }, true);
 
+  debugPanel.addEventListener('toggle', syncDevEventOdds, true);
   debugPanel.addEventListener('click', event => {
     const tabBtn = event.target.closest('button[data-dev-tab]');
     if (tabBtn) {
@@ -1434,6 +1505,8 @@ export function createUI(world, view, actions) {
       triggerStory: id => actions.triggerStory?.(id),
       panToObjective: () => actions.panToObjective?.(),
       wipeAllData: () => actions.wipeAllData?.({ enterFresh: true }),
+      selectedEvent: () => element('dev-event-choice')?.value,
+      openEventJournal,
     });
     if (result?.message) notify(result.message);
     refreshStatus();
@@ -1506,12 +1579,9 @@ export function createUI(world, view, actions) {
     const button = event.target.closest('button[data-act]');
     if (!button) return;
     const { act, arg } = button.dataset;
-    if (act === 'open' || act === 'open-research-build') {
-      if (act === 'open-research-build') {
-        buildingFilter = 'buildable';
-        buildingType = 'research_hut';
-      }
-      const next = arg === 'build' || act === 'open-research-build' ? 'buildings' : arg;
+    if (['open', 'open-research-build', 'open-collection-build'].includes(act)) {
+      const building = { 'open-research-build': 'research_hut', 'open-collection-build': 'collection_hut' }[act];
+      const next = arg === 'build' || building ? 'buildings' : arg;
       if (menu === next) closeMenu();
       else {
         if (content.contains(button)) menuHistory.push({ menu, arg });
@@ -1519,7 +1589,7 @@ export function createUI(world, view, actions) {
           menuHistory.length = 0;
           menuTrigger = button;
         }
-        setMenu(next);
+        setMenu(next, true, { building });
       }
     } else if (act === 'open-site') {
       menuHistory.push({ menu, arg });
@@ -1679,6 +1749,12 @@ export function createUI(world, view, actions) {
         closeMenu();
         actions.openIslandEncounter?.(arg);
       }
+    } else if (act === 'pan-teaser') {
+      const teaser = collectionHutIssue(state) && state.activeCollectibles[0];
+      if (teaser) {
+        closeMenu();
+        actions.panToTarget?.(teaser.position, 2.5, 'Shell near camp', 'gold');
+      }
     } else if (act === 'pan-encounter') {
       const encounter = state.islandEvents?.encounter;
       if (encounter && (!arg || arg === encounter.id)) {
@@ -1687,6 +1763,9 @@ export function createUI(world, view, actions) {
       }
     } else if (act === 'pan-objective') {
       actions.panToObjective?.();
+    } else if (act === 'pan-campfire') {
+      closeMenu();
+      actions.panToTarget?.(landmarkAnchor(world, 'light_campfire'), 2.55, 'Drop an Adult on the Campfire', 'gold', { dragFrom: 'adult' });
     } else if (act === 'pan-landmark') {
       const puzzle = landmarks[arg];
       actions.panToTarget?.(landmarkAnchor(world, arg), 2.5, puzzle?.label || arg, 'gold');
@@ -1805,7 +1884,16 @@ export function createUI(world, view, actions) {
   return {
     inspect, notify, clearToasts, selectVillager, refreshStatus, refreshProfile, refreshQuestTracker, closeMenu, togglePause,
     showMemorial(id) { memorialId = id; setMenu('memorial'); },
-    showBuilding(id) { activeSiteId = id; setMenu('building-detail'); },
+    showBuilding(id) {
+      const site = state.buildings.find(item => item.id === id);
+      if (!site) return;
+      menuHistory.length = 0;
+      menuTrigger = null;
+      activeSiteId = id;
+      const feature = site.state === 'completed' && buildingFeatureMenus[site.type];
+      if (feature) setMenu(feature, true, { siteId: id });
+      else setMenu('building-detail');
+    },
     researchProduced(amount, name) { lastResearchOutput = { amount, name, at: state.time.seconds }; },
     foodFound(amount, kind) {
       const label = { crab: 'Coastal crab', red: 'Red mushroom', brown: 'Brown mushroom' }[kind];
@@ -1816,6 +1904,11 @@ export function createUI(world, view, actions) {
     },
     resetForIsland, syncMusic, syncVolume, duckMusic, syncDevLock,
     hudWindows, tooltips, setMenu, setDebug,
-    setDevPage: page => { devActionPage = Number(page) || 0; renderDevActions(); },
+    openEventJournal,
+    setDevPage(page) {
+      devActionPage = Number(page) || 0;
+      renderDevActions();
+      setDevTab('actions');
+    },
   };
 }

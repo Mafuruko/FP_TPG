@@ -22,7 +22,7 @@ import {
 } from '../src/hud-windows.js';
 import { ATMOSPHERE_CONFIG, computeAtmosphere, sampleClouds } from '../src/atmosphere.js';
 import { createClimate, sampleWeather, WEATHER_CONFIG } from '../src/climate.js';
-import { runDevAction } from '../src/dev-tools.js';
+import { createDevUnlockInput, runDevAction } from '../src/dev-tools.js';
 import { createIslandSaves, loadUnlocks, readVillage, restoreVillage, saveUnlocks, saveVillage, WIPE_STORAGE_KEYS, wipeAllGameData } from '../src/save.js';
 import { loadPreferences, storePreferences } from '../src/preferences.js';
 import { createIslandDraft, createStartingIsland } from '../src/island-setup.js';
@@ -118,6 +118,45 @@ test('menu preview animates the world without simulating villager jobs or updati
   assert.notEqual(JSON.stringify(world.state.wildlife), before);
   assert.equal(saves.read(1).state.time.seconds, 0);
   assert.equal(saves.recent().savedAt, 100);
+});
+
+test('reopening an old island restores its clock, speed, pause, and villager needs', () => {
+  const world = createWorld(assets);
+  startGameplay(world);
+  const saves = createIslandSaves(browserStorage(), world);
+  world.state.time.speed = 3;
+  updateWorld(world, 4);
+  world.state.time.paused = true;
+  assert.ok(saves.write(1, world.state, 1000));
+
+  const loaded = createWorld(assets);
+  assert.ok(restoreVillage(loaded, saves.read(1)));
+  startGameplay(loaded);
+  assert.deepEqual(loaded.state.time, world.state.time);
+  assert.deepEqual(loaded.state.villagers.map(villager => villager.needs), world.state.villagers.map(villager => villager.needs));
+  updateWorld(loaded, 1);
+  assert.equal(loaded.state.time.seconds, 12);
+  loaded.state.time.paused = false;
+  updateWorld(loaded, 1);
+  assert.equal(loaded.state.time.seconds, 15);
+});
+
+test('restoring an interrupted route preserves the save and lets the simulation start', () => {
+  const world = createWorld(assets);
+  startGameplay(world);
+  const saves = createIslandSaves(browserStorage(), world);
+  const state = structuredClone(world.state);
+  const villager = state.villagers[0];
+  villager.route = [null];
+  villager.work = { phase: 'deliver', job: 'gather' };
+  state.wildlife.find(animal => animal.land).route = [null];
+  assert.ok(saves.write(1, state, 1000));
+  assert.ok(restoreVillage(world, saves.read(1)));
+  startGameplay(world);
+  assert.deepEqual(world.state.villagers[0].route, []);
+  assert.equal(world.state.villagers[0].work, null);
+  assert.deepEqual(saves.read(1).state.villagers[0].route, [null]);
+  assert.doesNotThrow(() => updateWorld(world, 0.25));
 });
 
 test('global display, comfort and volume settings persist independently of island slots', () => {
@@ -375,6 +414,16 @@ test('natural weather follows the schedule and legacy rain keeps its visual inte
   assert.equal(sampleWeather(state.weather, 15.4).rain, 1);
 });
 
+test('the Dev Mode code accepts one continuous sequence without requiring a case', () => {
+  const enterCode = createDevUnlockInput();
+  let now = 0;
+  for (const key of 'ChEAt') assert.equal(enterCode(key, now += 100), key === 't');
+  for (const key of 'che') assert.equal(enterCode(key, now += 100), false);
+  now += 2500;
+  assert.equal(enterCode('a', now), false);
+  assert.equal(enterCode('t', now + 100), false);
+});
+
 test('Dev Mode actions trigger time, weather, resources, skills, landmarks, and collectibles', () => {
   const world = createWorld(assets);
   startGameplay(world);
@@ -417,19 +466,20 @@ test('guided story chapters swap vivid shortTitles, omit speaker labels, and sup
   startGameplay(world);
 
   // Swapped vivid shortTitle vs concise title across all 12 chapters.
-  assert.equal(STORY_CHAPTERS[0].shortTitle, 'The First Workshop');
-  assert.equal(STORY_CHAPTERS[0].title, 'Build a Research Hut');
+  assert.equal(STORY_CHAPTERS[0].shortTitle, 'Light the Campfire First');
+  assert.equal(STORY_CHAPTERS[0].title, 'Light the Campfire');
   const garden = STORY_CHAPTERS.find(c => c.id === 'ch5_garden');
   assert.equal(garden.shortTitle, 'Revive the Overgrown Garden');
   assert.equal(garden.title, 'Restore Garden');
 
-  // Initial chapter guides players toward materials for the Research Hut.
   const first = getActiveChapter(world);
-  assert.equal(first.chapter.id, 'ch_research_hut');
+  assert.equal(first.chapter.id, 'ch1_campfire');
   assert.ok(Number.isFinite(first.target.position.x) && Number.isFinite(first.target.position.y));
 
-  world.state.buildings.push({ type: 'research_hut', state: 'completed', tile: { x: 25, y: 40 } });
   world.state.worldFlags.light_campfire = true;
+  assert.equal(getActiveChapter(world).chapter.id, 'ch_research_hut');
+  assert.match(buildEventSequence('landmark_reveal', { puzzleId: 'light_campfire' }, world).beats[1].title, /Research Hut/);
+  world.state.buildings.push({ type: 'research_hut', state: 'completed', tile: { x: 25, y: 40 } });
   const second = getActiveChapter(world);
   assert.equal(second.chapter.id, 'ch2_spring');
   assert.equal(second.completedCount, 2);
@@ -443,13 +493,13 @@ test('guided story chapters swap vivid shortTitles, omit speaker labels, and sup
   assert.equal(intro.beats.length, 7);
   assert.equal(intro.mode, 'story');
   assert.equal(intro.pauseWorld, true);
-  assert.equal(intro.followUp, 'tutorial_food');
+  assert.equal(intro.followUp, 'tutorial_campfire');
   assert.match(intro.beats.map(beat => beat.text).join(' '), /Two strangers/);
-  const food = buildEventSequence(intro.followUp, {}, world);
-  assert.equal(food.mode, 'guide');
-  assert.equal(typeof food.beats[0].waitFor, 'function');
-  assert.equal(food.beats[0].dragFrom, 'adult');
-  assert.equal(food.followUp, 'tutorial_resources');
+  const campfire = buildEventSequence(intro.followUp, {}, world);
+  assert.equal(campfire.mode, 'guide');
+  assert.equal(typeof campfire.beats[0].waitFor, 'function');
+  assert.equal(campfire.beats[0].dragFrom, 'adult');
+  assert.equal(campfire.beats[1].title, 'Light the Campfire');
   for (const evId of ['intro_arrival', 'first_illness', 'first_sickness_death', 'first_starvation_death', 'first_old_age_death', 'first_birth', 'colony_lost']) {
     const seq = buildEventSequence(evId, { villager: world.state.villagers[0], baby: world.state.villagers[0] }, world);
     assert.ok(seq.beats.every(beat => beat.speaker === undefined), `${evId} must not include speaker`);

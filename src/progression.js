@@ -21,12 +21,12 @@ export const buildingRules = {
   food_storage: { effect: 'Increases Food capacity and gives workers another drop-off point.', storage: true },
   supply_storage: { effect: 'Increases Wood and Stone capacity and gives workers another drop-off point.', storage: true },
   animal_pen: { ability: 'hunt', effect: 'Safely shelters up to 6 animals at 0 upkeep. Breed animals with Food or release them to hunt.' },
-  research_hut: { effect: 'Assign an adult here to earn Tech Points. Build this first to unlock village research.' },
+  research_hut: { effect: 'Unlocks village research. Assign an adult here to earn Tech Points.' },
   healing_hut: { technology: ['medicine', 2], effect: 'Treatment here adds 25 power. Essential during Plague seasons.' },
   farm_building: { ability: 'farm', flag: 'restore_garden', effect: 'Nearby plots give 2 more Food per harvest and farm work takes 20% less time.' },
   crafting_hut: { technology: ['construction', 2], effect: 'Construction and landmark repairs within 15 tiles take 20% less work time.' },
   school: { technology: ['science', 2], effect: 'An experienced adult teaches one learner for 1 skill XP per completed lesson.' },
-  collection_hut: { flag: 'light_campfire', effect: 'Display unique finds and earn 5 Tech Points once per completed category.' },
+  collection_hut: { effect: 'Unlocks collecting and earns 5 Tech Points for each completed category.' },
   fishing_dock: { ability: 'fish', effect: 'Fish from the dock. Coastal spots within 14 tiles also take 25% less work time.' },
 };
 
@@ -52,6 +52,7 @@ export const economy = {
 export function buildingRequirement(state, type) {
   const rule = buildingRules[type];
   if (!rule) return 'This is a fixed island landmark.';
+  if (!state.worldFlags.light_campfire) return 'Light the campfire before starting construction.';
   if (rule.ability && !state.abilities[rule.ability]) {
     const names = { farm: 'Farming II', fish: 'Farming III', hunt: 'Farming II' };
     return 'Unlock ' + (names[rule.ability] || rule.ability) + ' in Research first.';
@@ -60,9 +61,15 @@ export function buildingRequirement(state, type) {
     const [branch] = rule.technology;
     return `Unlock ${branch[0].toUpperCase() + branch.slice(1)} II in Research first.`;
   }
-  if (rule.flag && !state.worldFlags[rule.flag]) return rule.flag === 'restore_garden'
-    ? 'Restore the garden first.' : 'Light the village campfire first.';
+  if (rule.flag && !state.worldFlags[rule.flag]) return 'Restore the garden first.';
   return null;
+}
+
+export function collectionHutIssue(state) {
+  if (state.buildings.some(site => site.type === 'collection_hut' && site.state === 'completed')) return null;
+  return state.buildings.some(site => site.type === 'collection_hut')
+    ? 'Finish the Collection Hut before collecting finds.'
+    : 'Build a Collection Hut before collecting finds.';
 }
 
 export const tileDistance = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);

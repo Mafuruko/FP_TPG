@@ -1008,3 +1008,138 @@ This document records Naufy’s Island Colony changes from the first playable vi
 2. Locate a shoreline find through Island Journal → Island Events. Send or drop a villager onto it, resolve the choice, then reload and check that the outcome appears once.
 3. When Auron warns of a storm, send one villager to camp or a completed home. Check the other villagers, crops, and Food when the weather clears.
 4. Run `npm test` and both web build commands.
+
+---
+
+## Patch 52 — Responsive Island Startup and Save Recovery
+
+**Files**
+
+`src/main.js`, `src/main-menu.js`, `src/save.js`, `index.html`, `game.css`, `tests/features.test.js`
+
+### Summary
+
+- Continue and tab return now simulate away time in short batches across frames. The island shows a loading message and resumes input when catch-up finishes.
+- A load error returns to the island selector with an explanation and leaves the saved slot available for retry. New islands are written after the scene loads.
+- Restoring a save clears malformed movement paths that could stall the first simulation step. Villager profiles and saved job preferences remain available.
+
+### What to check
+
+1. Start a new island and confirm the guide and controls appear after the transition.
+2. Continue an older island at 3× speed or return after leaving the tab hidden. The loading indicator should appear while the screen continues to update.
+3. Run `npm test` and both web build commands. Catch-up should give the same simulation result whether it runs in one pass or several short batches.
+
+---
+
+## Patch 53 — Research Hut First in the Build Menu
+
+**Files**
+
+`src/ui.js`, `src/progression.js`, `game.css`
+
+### Summary
+
+- The Research Hut now appears first in the Build list. The menu opens on it until the village finishes its first hut.
+- The menu marks it **Build first** before placement and **Finish first** during construction. The card explains how the hut unlocks research and earns Tech Points.
+
+### What to check
+
+1. Open Build on a fresh island and confirm that the Research Hut is first and marked **Build first**.
+2. Place its foundation and reopen Build. Confirm the label changes to **Finish first**, then disappears when the hut is completed.
+
+---
+
+## Patch 54 — Open Building Features Directly
+
+**Files**
+
+`src/main.js`, `src/ui.js`
+
+### Summary
+
+- Clicking a finished Research Hut opens Research, and clicking a finished Collection Hut opens the Collection Book. Farming and family buildings also open their matching panels.
+- The feature panel includes **Manage [building]** for the specific building clicked, with the existing free move and difficulty-based demolition refunds.
+- Dragging a villager onto a building or using Shift-click with a villager selected can still assign a job.
+
+### What to check
+
+1. Click a finished Research Hut and Collection Hut on the map. Confirm each opens its own feature panel.
+2. Expand **Manage** and check that Move and Demolish act on the building you clicked. Open Research or Finds from the HUD to verify they work without a selected building.
+3. Select an adult and Shift-click a finished Research Hut to assign research.
+
+---
+
+## Patch 55 — Collectible Teaser and Collection Hut Unlock
+
+**Files**
+
+`src/gameplay.js`, `src/progression.js`, `src/story.js`, `src/main.js`, `src/ui.js`, `tests/foundation.test.js`
+
+### Summary
+
+- Lighting the campfire lets one shell appear near the village. Auron points it out, and the Collection Book can locate it and open the Collection Hut blueprint.
+- A completed Collection Hut unlocks pickup and the normal collectible spawn pool. Clicking or attempting to grab the teaser before then explains whether the hut needs to be built or finished.
+- Previously logged finds and rewards remain in the save. Demolishing the last hut pauses normal spawning and pickup until the village rebuilds it.
+
+### What to check
+
+1. Light the campfire, then open **Finds** and use **Show Shell**. Click the shell or try to assign a villager to it.
+2. Open the Collection Hut blueprint from **Finds** and finish building it. Return to the shell and collect it with a villager.
+3. Reload or demolish the hut and verify the Collection Book still lists previously recorded finds.
+
+---
+
+## Patch 56 — Stop Away-Time Progress
+
+**Files**
+
+`src/main.js`, `src/save.js`, `src/world.js`, `src/gameplay.js`, `src/island-events.js`, `tests/features.test.js`, `tests/foundation.test.js`, `tests/balance-features.test.js`
+
+### Summary
+
+- Villagers, weather, and event timers stay where they are while the tab is hidden or the game is closed.
+- Returning to the tab resumes at the selected speed. Continue restores the saved island clock and keeps an explicitly paused save paused.
+
+### What to check
+
+1. Switch tabs at 3× speed, wait, and return. Check that only visible play advances the clock.
+2. Close and reopen the game, then Continue. The island should resume from the saved time without simulating the time away.
+
+---
+
+## Patch 57 — Campfire First
+
+**Files**
+
+`src/auron-dialogue.js`, `src/story.js`, `src/progression.js`, `src/gameplay.js`, `src/ui.js`, `tests/features.test.js`, `tests/foundation.test.js`, `tests/balance-features.test.js`
+
+### Summary
+
+- Auron and the first objective direct the player to gather 4 Wood and light the existing stone campfire ring.
+- The Build menu explains the requirement and offers **Show Campfire**. New foundations and paths unlock once the fire is lit.
+- The Research Hut is the next objective for villages that still need one. Old saves can keep using or finishing their existing buildings.
+
+### What to check
+
+1. On a fresh island, open Build and use **Show Campfire** to find the stone ring.
+2. Gather 4 Wood and drop an adult on the ring. Check that Build unlocks and the guide moves on to the Research Hut.
+
+---
+
+## Patch 58 — Dev Mode Shortcut and Island Event Tests
+
+**Files**
+
+`src/main.js`, `src/dev-tools.js`, `src/ui.js`, `src/island-events.js`, `tests/features.test.js`, `tests/balance-features.test.js`, `docs/ISLAND_EVENTS.md`
+
+### Summary
+
+- Typing **cheat** outside a text field unlocks Dev Mode in the current browser and opens its Island Events tools during gameplay.
+- Dev Mode can trigger a specific event, crate variant, or raft survivor age, run a normal random check immediately, and open the actual Event Journal.
+- The odds panel shows the next check, blocking conditions, and current weighted event chances.
+
+### What to check
+
+1. Type **cheat** while playing, then trigger a crate variant and locate it through the Event Journal.
+2. Resolve the crate and trigger a storm. Check that the normal countdown and shelter mechanics run.
+3. Open **Next event and odds** and verify that it updates when a pending event is resolved or normal eligibility changes.

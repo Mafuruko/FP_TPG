@@ -6,7 +6,13 @@ Open **Island Journal → Island Events** to locate a shoreline find or review t
 
 The first random event requires Day 3 and full survival progression (Healing and either a first cure or the restored Garden). After a successful draw, the next check waits 2.5–3.9 in-game days. Otherwise the next check is 1.4–2 days away. Each eligible draw has a 78% chance to choose from the weighted pool. Each entry has a cooldown, and the last chosen entry is excluded on the next draw. Shoreline finds remain up to three days of active simulation. Random draws wait while a find, a food decision, or a storm is active.
 
-The save keeps the scheduler seed, variant, generated survivor, cooldowns, timers, and journal. Existing saves initialize the scheduler with a one-day grace period. During offline catch-up, no random encounter is rolled, no decisions are made, and storms apply no injuries, crop damage, or Food loss. Pending finds and storm warnings keep their remaining time. Returning to a pending find gives the player a Locate button.
+The save keeps the scheduler seed, variant, generated survivor, cooldowns, timers, and journal. Existing saves initialize the scheduler with a one-day grace period. Pending finds and storm warnings keep their remaining time while the game is hidden or closed. Returning to a pending find gives the player a Locate button.
+
+## Testing events
+
+Type **cheat** while playing with the keyboard focus outside a text field. Dev Mode unlocks in that browser and opens **Actions → Island Events**. Select an event, crate variant, or raft survivor age and click **Trigger Event**. The test uses the current island and skips the day, cooldown, and tutorial requirements. Effects, choices, and journal records use the actual game systems.
+
+**Roll Normally** makes the next check immediately using the regular prerequisites and odds. **Next event and odds** shows the countdown, blockers, and each currently eligible event's chance for that check. For example, a crate with weight 30 in an eligible pool with total weight 60 has a 39% chance per check. That is 78% × 30 ÷ 60.
 
 ## Event registry
 

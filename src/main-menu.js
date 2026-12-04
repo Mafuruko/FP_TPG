@@ -355,11 +355,11 @@ export function createMainMenu(root, { saves, preferences, fullscreenSupported, 
   });
 
   return {
-    show(startPage = 'home', slot) {
+    show(startPage = 'home', slot, notice = '') {
       setup = null;
       if (startPage === 'setup') beginSetup(slot);
       else page = startPage;
-      message = '';
+      message = notice;
       root.hidden = false;
       root.inert = false;
       render();

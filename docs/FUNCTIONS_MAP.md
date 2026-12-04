@@ -286,17 +286,15 @@ Connects `GameUI` studio components to live world state, handles panel navigatio
 
 ---
 
-## 10. `src/save.js` — Local Storage Persistence & Offline Catch-Up
+## 10. `src/save.js` — Local Storage Persistence
 
-Persists the village state in browser `localStorage` and simulates bounded offline progress.
+Persists and restores the village state in browser `localStorage`.
 
 | Symbol | Kind | Signature | Responsibility |
 |---|---|---|---|
-| `offlineLimit` | Exported constant | `90` (seconds) | Maximum real-time seconds simulated during offline catch-up. |
 | `readVillage` | Exported function | `readVillage(storage)` | Parses `island-colony.village.v1` from storage and validates `version === 1` and finite `savedAt`. |
 | `saveVillage` | Exported function | `saveVillage(world, storage, now = Date.now())` | Serializes `{ savedAt, state }` to `localStorage`; returns `true` on success or `false` on error. |
 | `restoreVillage` | Exported function | `restoreVillage(world, save)` | Restores saved state matching `mapId` while preserving the live `world.state.resources` reference subscribed by `createResourceManager`. |
-| `advanceOffline` | Exported function | `advanceOffline(world, savedAt, now = Date.now())` | Advances an unpaused village in `0.25s` ticks up to `offlineLimit` (90s); returns `0` if paused. |
 
 ---
 
@@ -318,7 +316,7 @@ Bootstraps the game in the browser, binds pointer/keyboard/lifecycle events, and
 
 **Registered Event & Lifecycle Hooks in `src/main.js`:**
 - Autosave interval every `5000ms` (when tab is visible and not resetting village).
-- `pagehide` and `visibilitychange` listeners for saving on leave and running `advanceOffline` on return.
+- `pagehide` and `visibilitychange` listeners save on leave. Visibility changes reset frame timing so the island clock resumes from its current time.
 - Canvas `wheel`, `pointerdown`, `pointermove`, `pointerup`, `pointercancel`, `lostpointercapture`, `contextmenu` for pan, zoom, drag-and-drop villagers, and building placement.
 - Window `keydown` for `Space` (pause toggle when body focused) and `Escape` (cancel placement or close panel).
 
@@ -335,7 +333,7 @@ Uses Node's built-in `node:test` and `node:assert/strict` (13 tests, zero depend
 | `dropping lands immediately on reachable ground or at a job, with no walking leg` | `gameplay.drop` instant landing, blocked/locked-region rejection, `heldVillager` pause, instant delivery drop. |
 | `villagers walk to useful chores and deliver supplies without player input` | Autonomous `chooseChore` across `gather`, `chop`, `mine` and resource delivery. |
 | `the island journal progression can unlock and complete every landmark` | Full 7-landmark chain (`light_campfire` → `restore_monument`), research unlocks, crops, fishing, bridge collision unlock, `island_restored` achievement. |
-| `building, families, healing, collectible discovery, and local saves work together` | `place`, construction stages, housing capacity, `haveChild`, `heal`, `collect`, `saveVillage`, `readVillage`, `restoreVillage`, `advanceOffline` (90s cap & pause freeze). |
+| `building, families, healing, collectible discovery, and local saves work together` | `place`, construction stages, housing capacity, `haveChild`, `heal`, `collect`, `saveVillage`, `readVillage`, and `restoreVillage`. |
 | `music follows the menu, weather and island clock` | `musicTrack` selection for daytime, nighttime, rain, and paused menu. |
 | `HUD studio exports reusable renderers, styles, icons, markers and frames` | `uiCss`, studio icons/markers/frames, and `GameUI.renderGameHUD`. |
 | `map exports preserve grids, object identity, bridge lock and SVG references` | 80×64 map grids, 250 unique objects, bridge lock before repair, building/map ID namespacing, terrain SVG `<use href>` integrity. |
@@ -353,5 +351,5 @@ Uses Node's built-in `node:test` and `node:assert/strict` (13 tests, zero depend
    `canvas pointerdown` (`src/main.js`) → `renderer.pick(..., 'villager')` → `pointermove` sets `world.heldVillager` & `view.drag` → `pointerup` calls `command(worldPos, villager)` → `gameplay.drop(villager, tile, ref)` (`src/gameplay.js`) → `plan()` + `assignmentIssue()` + `findRoute()` → `land()` → `deliver()` (if carrying to camp/storage) or `setAssignment()` + `beginWork()`.
 2. **Place & Construct a Building**:
    `Build` panel (`src/ui.js`) sets `view.placementType` → `pointermove` (`src/main.js`) calls `previewPlacement()` (`src/world.js`) → `drawPreview()` (`src/render.js`) → `pointerup` calls `gameplay.place()` (`src/gameplay.js`) → `pay()` + `refreshCollision()` → villager assigned to `{ kind: 'building', id }` → `build()` advances 4 stages to `completed`.
-3. **Save, Tab Hide & Offline Catch-Up**:
-   `visibilitychange` / `pagehide` / 5s timer (`src/main.js`) → `saveVillage()` (`src/save.js`) → on reload or tab return, `readVillage()` + `restoreVillage()` + `advanceOffline()` → loops `updateWorld(world, 0.25)` up to `90s`.
+3. **Save and Resume**:
+   `visibilitychange` / `pagehide` / 5s timer (`src/main.js`) saves the active slot. Continue restores the slot with `restoreVillage()`. Simulation advances on visible gameplay frames.

@@ -16,7 +16,7 @@ import { TurtleState, turtleVisuals } from '../src/turtle.js';
 import { enableWildlifeDirector } from '../src/world.js';
 import { cameraWorldRect, rangeFromView, wildlifeOpacity, wildlifeTuning, wildlifeZone } from '../src/wildlife-director.js';
 import { startGameplay } from '../src/gameplay.js';
-import { advanceOffline, readVillage, restoreVillage, saveVillage } from '../src/save.js';
+import { readVillage, restoreVillage, saveVillage } from '../src/save.js';
 import { skillProgress, villagerBlink, villagerExpression, villagerPortraitExpression } from '../src/villagers.js';
 import { foodSecurity, illnessSeverity, phaseDuration, survival } from '../src/survival.js';
 import { CLOCK_CONFIG } from '../src/climate.js';
@@ -217,7 +217,10 @@ test('commands reroute around new obstructions, abandon blocked destinations, an
   assert.equal(villager.work, null);
   assert.match(villager.activity, /empty/);
 
-  game.spawnCollectible();
+  world.state.worldFlags.light_campfire = true;
+  world.resources.add('wood', 24);
+  world.resources.add('stone', 12);
+  buildForEconomy(world, game, 'collection_hut');
   const [collectible] = world.state.activeCollectibles;
   const ref = { kind: 'collectible', id: collectible.id };
   assert.equal(game.assign(villager, ref), null);
@@ -250,6 +253,7 @@ test('sending a carrier to camp delivers the same haul only once', () => {
 test('reassigning a builder keeps site progress and another builder cannot complete it twice', () => {
   const world = createWorld(assets);
   const game = startGameplay(world);
+  world.state.worldFlags.light_campfire = true;
   world.state.villagers = world.state.villagers.slice(0, 2);
   const [a, b] = world.state.villagers;
   world.resources.add('wood', 100);
@@ -716,6 +720,7 @@ test('older islands keep spring progress and bring affected villagers to the new
 test('building, families, healing, collectible discovery, and local saves work together', () => {
   const world = createWorld(assets);
   const game = startGameplay(world);
+  world.state.worldFlags.light_campfire = true;
   const [luna, kai] = world.state.villagers;
   world.resources.add('wood', 80);
   world.resources.add('stone', 50);
@@ -727,6 +732,9 @@ test('building, families, healing, collectible discovery, and local saves work t
   assert.equal(game.assign(luna, { kind: 'building', id: site.id }), null);
   runUntil(world, () => site.state === 'completed');
   assert.equal(world.state.world.populationCapacity, 7);
+  world.resources.add('wood', 24);
+  world.resources.add('stone', 12);
+  buildForEconomy(world, game, 'collection_hut');
   const partner = { kind: 'villager', id: kai.id };
   luna.relationships.bonds = { [kai.id]: { points: 3, after: 0 } };
   assert.equal(game.drop(luna, kai.tile, partner), null);
@@ -755,9 +763,7 @@ test('building, families, healing, collectible discovery, and local saves work t
   startGameplay(loaded);
   assert.equal(loaded.state.villagers.length, 6);
   assert.equal(loaded.resources.get('food'), world.resources.get('food'));
-  assert.equal(advanceOffline(loaded, 1000, 400000), 90);
-  loaded.state.time.paused = true;
-  assert.equal(advanceOffline(loaded, 1000, 400000), 0);
+  assert.deepEqual(loaded.state.time, world.state.time);
 });
 
 test('food forecast matches real early consumption and a dedicated gatherer prevents the founder shortage', t => {
@@ -1275,6 +1281,7 @@ test('treatment requires a completed cycle, interruption is safe, and a Healing 
 test('family commands build familiarity and reserve a pregnancy that survives a save and reaches a new generation', () => {
   const world = createWorld(assets);
   const game = startGameplay(world);
+  world.state.worldFlags.light_campfire = true;
   const [mother, father] = world.state.villagers;
   world.state.villagers = [mother, father];
   game.setWorkPreference(mother, 'rest');
@@ -1435,6 +1442,49 @@ test('a saved carried infant transfers safely after a caregiver death', () => {
   assert.equal(loaded.state.graves[0].family.childNames[0], baby.name);
 });
 
+test('one shell teases the collection until a completed hut unlocks finds', () => {
+  const world = createWorld(assets);
+  const game = startGameplay(world);
+  const { state } = world;
+  const [villager] = state.villagers;
+  game.spawnCollectible();
+  assert.deepEqual(state.activeCollectibles, []);
+
+  state.worldFlags.light_campfire = true;
+  game.spawnCollectible();
+  const [shell] = state.activeCollectibles;
+  assert.ok(shell);
+  assert.equal(shell.assetId, 'shell_white_clam');
+  assert.ok(findRoute(world.collision, villager.tile, [shell.tile]));
+  game.spawnCollectible();
+  assert.deepEqual(state.activeCollectibles, [shell]);
+  const ref = { kind: 'collectible', id: shell.id };
+  assert.match(game.inspectDrop(villager, shell.tile, ref).issue, /Build a Collection Hut/);
+  assert.match(game.assign(villager, ref), /Build a Collection Hut/);
+
+  world.resources.add('wood', 18);
+  world.resources.add('stone', 8);
+  const tiles = map.buildingZones.filter(zone => zone.allowedBuildingTypes.includes('collection_hut')).flatMap(zone => zone.tiles);
+  assert.ok(tiles.some(([x, y]) => game.place('collection_hut', { x, y }) === null));
+  const hut = state.buildings.at(-1);
+  assert.match(game.drop(villager, shell.tile, ref), /Finish the Collection Hut/);
+  assert.equal(state.collectionProgress[shell.assetId].discoveryCount, 0);
+  assert.equal(game.drop(villager, hut.tile, { kind: 'building', id: hut.id }), null);
+  runUntil(world, () => hut.state === 'completed');
+  assert.ok(state.activeCollectibles.some(item => item.id !== shell.id));
+  assert.equal(game.drop(villager, shell.tile, ref), null);
+  runUntil(world, () => state.collectionProgress[shell.assetId].discovered, 3);
+
+  assert.equal(game.destroyBuilding(hut.id), null);
+  assert.ok(state.activeCollectibles.length <= 1);
+  const loaded = createWorld(assets);
+  assert.ok(restoreVillage(loaded, { state: structuredClone(state) }));
+  const restored = startGameplay(loaded);
+  restored.spawnCollectible();
+  assert.equal(loaded.state.activeCollectibles.length, 1);
+  assert.equal(loaded.state.collectionProgress[shell.assetId].discoveryCount, 1);
+});
+
 test('collecting stages the grab and reveal, including repeat finds', () => {
   const world = createWorld(assets);
   const game = startGameplay(world);
@@ -1442,6 +1492,10 @@ test('collecting stages the grab and reveal, including repeat finds', () => {
   const asset = assets.collectibles.find(item => item.category === 'seashell' && item.rarity === 'rare');
   const events = [];
   game.subscribeEvents(event => { if (event.type === 'collectible') events.push(event); });
+  world.state.worldFlags.light_campfire = true;
+  world.resources.add('wood', 18);
+  world.resources.add('stone', 8);
+  buildForEconomy(world, game, 'collection_hut');
   world.state.time.speed = 3;
   for (let attempt = 1; attempt <= 2; attempt++) {
     const find = { id: 'test-find', assetId: asset.id, tile: villager.tile, position: { ...villager.position } };
@@ -1606,6 +1660,17 @@ test('preview wildlife, collectibles, and building placement use source zones', 
   }
   const house = assets.buildings.find(building => building.type === 'house');
   const zone = map.buildingZones.find(entry => entry.allowedBuildingTypes.includes('house'));
+  const game = startGameplay(world);
+  const [x, y] = zone.tiles[0];
+  const [adult] = world.state.villagers;
+  const camp = map.objects.find(object => object.type === 'campfire_site');
+  world.resources.add('wood', 5);
+  assert.match(game.place('house', { x, y }), /Light the campfire/);
+  assert.match(game.togglePath(adult.tile), /Light the campfire/);
+  assert.equal(world.resources.get('wood'), 5);
+  assert.equal(game.drop(adult, camp.tile, { kind: 'object', id: camp.id }), null);
+  runUntil(world, () => world.state.worldFlags.light_campfire);
+  assert.equal(game.togglePath(map.villagerSpawns[0]), null);
   assert.ok(zone.tiles.some(([x, y]) => previewPlacement(world, house, { x, y }).allowed));
   assert.equal(previewPlacement(world, house, { x: 0, y: 0 }).allowed, false);
   assert.deepEqual(world.state.buildings, []);
@@ -2176,21 +2241,19 @@ test('villagers interrupt a gathering job to escape and return once the danger i
   assert.equal(villager.work.ref.id, bush.id);
 });
 
-test('menu previews and offline catch-up cannot apply a snake bite', () => {
-  for (const update of [world => updateIslandPreview(world, 0.2), world => advanceOffline(world, 0, 200)]) {
-    const world = createWorld(assets);
-    startGameplay(world);
-    const [villager] = world.state.villagers;
-    const snake = world.state.wildlife.find(entity => entity.assetId === 'wildlife_snake');
-    world.state.villagers = [villager];
-    world.state.wildlife = [snake];
-    villager.holdStillUntil = villager.snakeAfter = 10;
-    snake.position = { ...villager.position };
-    updateWorld(world, 0.1);
-    runUntil(world, () => snake.land.state === LandState.STRIKE, 2);
-    update(world);
-    assert.equal(villager.needs.health, 100);
-  }
+test('menu previews cannot apply a snake bite', () => {
+  const world = createWorld(assets);
+  startGameplay(world);
+  const [villager] = world.state.villagers;
+  const snake = world.state.wildlife.find(entity => entity.assetId === 'wildlife_snake');
+  world.state.villagers = [villager];
+  world.state.wildlife = [snake];
+  villager.holdStillUntil = villager.snakeAfter = 10;
+  snake.position = { ...villager.position };
+  updateWorld(world, 0.1);
+  runUntil(world, () => snake.land.state === LandState.STRIKE, 2);
+  updateIslandPreview(world, 0.2);
+  assert.equal(villager.needs.health, 100);
 });
 
 test('villagers match step frames to travel, give each other space, and visit village points of interest', () => {

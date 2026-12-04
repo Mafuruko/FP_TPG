@@ -72,9 +72,9 @@ Click any landmark without a villager selected to view its clue, or assign a vil
 - **Simulation Speed**: Switch between **Pause (`0`)**, **1×**, **2×**, and **3×** speed in the top-right HUD, or press `Space` (when page body is focused) to pause/resume.
 - **Panels & Accessibility**: Navigation rail for **Build**, **Villagers**, **Research**, **Collection Book**, **Achievements**, and **Settings** (plus **Pause**, **Save & Load**, **Notifications & Events**, and **Main Menu**). Includes toast notifications, submenu **Back** history, tooltips, and `Escape` close/cancel with focus restoration.
 
-### 10. Local Persistence & Offline Catch-Up
+### 10. Local Saves
 - **Auto & Manual Saves**: The active slot saves to browser storage every 5 seconds and whenever you hide or leave the tab. Use **Pause → Save & Load** to save manually or manage the three island slots.
-- **Bounded Offline Simulation**: When returning to an unpaused village, simulation catches up in `0.25s` increments for up to **90 real seconds** to prevent unexpected starvation or losses. Pausing before leaving freezes the village completely.
+- **Foreground Simulation**: The island advances while gameplay is visible and unpaused. Continuing a save restores its exact island time and pause setting.
 
 ### 11. Developer Debug Mode
 - Toggle via the lower-left **Debug** button or launch with `?debug=1`.

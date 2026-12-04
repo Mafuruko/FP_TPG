@@ -3,7 +3,7 @@ import { CLOCK_CONFIG, sampleWeather } from './climate.js';
 import { findRoute, neighbors, tileToWorld, walkable, worldToTile } from './geometry.js';
 import { emitGroundDust, groundContact, groundPosition, villagerGroundTuning } from './ground.js';
 import { createWildFood, sampleFoodTrend } from './food-economy.js';
-import { buildingRequirement, construction, costLabel, createFarmPlots, economy, isStorage, landmarks, nearbyBuilding } from './progression.js';
+import { buildingRequirement, collectionHutIssue, construction, costLabel, createFarmPlots, economy, isStorage, landmarks, nearbyBuilding } from './progression.js';
 import { applyTechnologyLevel, canWorkGarden, familyReadiness, familyRestRate, initializeTechnology, legacyTechnology, researchGoal, researchRate,
   technologies, technologyCost, technologyEffects, technologyIssue, technologyLevel, technologyNumerals, technologyPurchases } from './technology.js';
 import { initializeVillagerProgress, initializeVillagerQuirks, jobSkill, promoteToChampion, skillBenefits, skillForJob,
@@ -19,6 +19,7 @@ import { BALANCE_CONFIG, computeSeasonState, createInitialAnimalEcology, dailyFi
 
 const stages = ['foundation', 'p25', 'p50', 'p75', 'completed'];
 const springLayout = 4;
+const teaserShell = 'shell_white_clam';
 const labels = {
   gather: 'Gathering food', chop: 'Cutting wood', mine: 'Gathering stone', build: 'Building',
   research: 'Researching', farm: 'Tending crops', fish: 'Fishing', heal: 'Healing',
@@ -297,6 +298,7 @@ export function startGameplay(world) {
     }
     state.buildings.splice(index, 1);
     refreshCollision();
+    if (site.type === 'collection_hut' && !completeBuilding('collection_hut')) keepOnlyTeaser();
     const refunded = {};
     for (const [key, amount] of Object.entries(cost)) {
       const back = Math.min(Math.floor(amount * refundRate), resources.space(key));
@@ -321,6 +323,7 @@ export function startGameplay(world) {
       revision++;
       return null;
     }
+    if (!state.worldFlags.light_campfire) return 'Light the campfire before placing paths.';
     const terrain = map.terrainGrid[tile.y]?.[tile.x];
     if (!['grass', 'dirt', 'sand'].includes(terrain) || !walkable(world.collision, tile)) {
       return 'Paths can only be placed on clear walkable ground.';
@@ -558,6 +561,8 @@ export function startGameplay(world) {
       return { job: 'hunt', points: mapFacingTile(animal.tile), counter: 'food', animation: 'chop', label: `Hunt ${cfg.label}` };
     }
     if (kind === 'collectible') {
+      const issue = collectionHutIssue(state);
+      if (issue) return { error: issue };
       const asset = assets.registry.get(target.assetId);
       if (!asset.interaction.eligibleLifeStages.includes(villager.lifeStage)) return { error: 'Choose a villager of a different age for this find.' };
       const points = mapFacingTile(target.tile);
@@ -1065,7 +1070,14 @@ export function startGameplay(world) {
     refreshCollision();
     const [door] = buildingPoints(site);
     if (door) emitGroundDust(world, tileToWorld(door, tileSize), 0, 0, 5);
-    if (site.type === 'collection_hut') awardCollectionMilestones();
+    if (site.type === 'collection_hut') {
+      awardCollectionMilestones();
+      if (state.buildings.filter(building => building.type === 'collection_hut' && building.state === 'completed').length === 1) {
+        keepOnlyTeaser();
+        spawnCollectible();
+        clock.nextCollectible = state.time.seconds + 17;
+      }
+    }
     announce(`${assets.buildings.find(building => building.type === site.type).name} completed.`);
     emitEvent('building', { building: site });
     checkAchievements();
@@ -2316,7 +2328,21 @@ export function startGameplay(world) {
     return reachableCollectibleTiles;
   }
 
+  function keepOnlyTeaser() {
+    const shell = state.worldFlags.light_campfire && state.activeCollectibles.find(item => item.assetId === teaserShell
+      && walkable(world.collision, item.tile));
+    state.activeCollectibles = shell ? [shell] : [];
+  }
+
   function spawnCollectible() {
+    const teaser = !completeBuilding('collection_hut');
+    if (teaser) {
+      if (!state.worldFlags.light_campfire) return;
+      if (state.activeCollectibles.length) {
+        if (walkable(world.collision, state.activeCollectibles[0].tile)) return;
+        keepOnlyTeaser();
+      }
+    }
     const tilesByZone = availableCollectibleTiles();
     const replace = state.activeCollectibles.length >= 5
       ? state.activeCollectibles.findIndex(item => !state.villagers.some(member => member.work?.ref.id === item.id))
@@ -2333,6 +2359,7 @@ export function startGameplay(world) {
     };
     const zonesFor = asset => asset.id === 'butterfly_moonlight' ? ['garden_zone_001'] : asset.spawn.mapZoneIds;
     const candidates = assets.collectibles.filter(asset => !active.has(asset.id)
+      && (!teaser || asset.id === teaserShell)
       && (asset.spawn.timeOfDay.includes('any') || asset.spawn.timeOfDay.includes(day))
       && (asset.spawn.weather.includes('any') || asset.spawn.weather.includes(weather))
       && asset.spawn.requires.every(requirement => requirements[requirement])
@@ -2344,11 +2371,23 @@ export function startGameplay(world) {
     const index = clock.collectIndex ?? 0;
     clock.collectIndex = index + 1;
     const asset = pool[index % pool.length];
-    const zoneId = zonesFor(asset).find(id => tilesByZone.get(id)?.length);
+    let zoneId = zonesFor(asset).find(id => tilesByZone.get(id)?.length);
     const tiles = tilesByZone.get(zoneId);
-    const [x, y] = tiles[((index + 1) * 13) % tiles.length];
+    let [x, y] = tiles[((index + 1) * 13) % tiles.length];
+    if (teaser) {
+      let nearest = Infinity;
+      for (const zone of zonesFor(asset)) {
+        for (const [tx, ty] of tilesByZone.get(zone) ?? []) {
+          const steps = Math.abs(camp.tile.x - tx) + Math.abs(camp.tile.y - ty);
+          if (steps >= nearest) continue;
+          nearest = steps;
+          [x, y, zoneId] = [tx, ty, zone];
+        }
+      }
+    }
     const tile = { x, y };
     state.activeCollectibles.push({ id: `find_${asset.id}`, assetId: asset.id, zoneId, tile, position: tileToWorld(tile, tileSize) });
+    if (teaser) emitEvent('collectible_teaser');
   }
 
   function inflictIllness(villager, cause = 'fever', forced = false, options = {}) {
@@ -2699,7 +2738,7 @@ export function startGameplay(world) {
     updateCaregivers();
   }
 
-  function advance(elapsed, { online = true } = {}) {
+  function advance(elapsed) {
     for (const [id, reveal] of reveals) {
       reveal.age += elapsed / (state.time.speed || 1);
       if (reveal.age >= reveal.duration || !state.villagers.some(villager => villager.id === id)) {
@@ -2737,7 +2776,7 @@ export function startGameplay(world) {
           }
         }
         clock.nextStormStrike ??= now + nextSeason.event.stormInjuryIntervalSec;
-        if (online && !state.islandEvents.storm && now >= clock.nextStormStrike) {
+        if (!state.islandEvents.storm && now >= clock.nextStormStrike) {
           clock.nextStormStrike = now + nextSeason.event.stormInjuryIntervalSec;
           const exposed = state.villagers.find(m => m.lifeStage !== 'baby' && m.id !== world.heldVillager
             && m.work && !stormSheltered(m));
@@ -2757,10 +2796,10 @@ export function startGameplay(world) {
     advanceFamilies(now);
     wildFood.tick(now, rain);
     sampleFoodTrend(state);
-    islandEvents.tick({ online, elapsed });
+    islandEvents.tick();
 
     if (now >= clock.nextCollectible) {
-      clock.nextCollectible += 17;
+      clock.nextCollectible = now + 17;
       spawnCollectible();
     }
     let collisionDirty = false;
@@ -2798,6 +2837,7 @@ export function startGameplay(world) {
   state.fishingPressure ??= {};
   state.season ??= computeSeasonState(state.time.day);
   state.fishingStocks ??= {};
+  state.activeCollectibles ??= [];
   state.collectionRewards ??= {};
   if (state.worldFlags.unblock_spring && !state.crops.length) state.crops = createFarmPlots(map);
   // Preserve active legacy plots. Empty excess plots can safely be retired.
@@ -2859,6 +2899,7 @@ export function startGameplay(world) {
   };
   refreshCollision();
   updateSpringLayout();
+  if (!completeBuilding('collection_hut')) keepOnlyTeaser();
   const stoneDeficit = Math.max(protectedStone() - stoneSupply(), bridgeReserve() - accessibleStone());
   const recoveryDeposit = stoneAccess.sources[0];
   if (stoneDeficit > 0 && recoveryDeposit) state.objects[recoveryDeposit.id].amount += stoneDeficit;

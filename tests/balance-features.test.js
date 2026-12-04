@@ -10,10 +10,11 @@ import { startGameplay } from '../src/gameplay.js';
 import { createIslandDraft, createStartingIsland } from '../src/island-setup.js';
 import { buildingRequirement, construction, createFarmPlots, economy } from '../src/progression.js';
 import { createRenderer } from '../src/render.js';
-import { advanceOffline, restoreVillage } from '../src/save.js';
+import { restoreVillage } from '../src/save.js';
 import { researchGoal, technologies, technologyCost, technologyLevel, technologyPurchases } from '../src/technology.js';
 import { createWorld, enableWildlifeDirector, updateWorld } from '../src/world.js';
 import { foodSecurity } from '../src/survival.js';
+import { runDevAction } from '../src/dev-tools.js';
 import {
   BALANCE_CONFIG, computeSeasonState, dailyFishingChance, destroyRefundRate, difficultyScale, seededRoll,
 } from '../src/balance.js';
@@ -77,6 +78,34 @@ function islandEventFixture(difficulty) {
   for (const villager of world.state.villagers) game.setWorkPreference(villager, 'rest');
   return { world, game, state: world.state, events: game.islandEvents };
 }
+
+test('dev event previews choose exact variants and normal rolls retain the live pool', () => {
+  const { world, game } = makeWorld();
+  const events = game.islandEvents;
+  const trigger = option => runDevAction('event-test', world, {}, { selectedEvent: () => option });
+  assert.match(runDevAction('event-roll', world).message, /Day 3/);
+  assert.equal(trigger('crates:5').ok, true);
+  const crate = world.state.islandEvents.encounter;
+  assert.equal(crate.variant, 5);
+  assert.match(trigger('storm').message, /Resolve/);
+  assert.ok(events.resolve(crate.id, 'leave'));
+  assert.equal(trigger('crates:4').ok, true, 'a forced event can skip its cooldown');
+  assert.ok(events.resolve(world.state.islandEvents.encounter.id, 'leave'));
+  assert.equal(trigger('raft:baby').ok, true);
+  assert.equal(world.state.islandEvents.encounter.lifeStage, 'baby');
+  assert.ok(events.resolve(world.state.islandEvents.encounter.id, 'help'));
+  assert.equal(trigger('storm').ok, true);
+  assert.equal(world.state.islandEvents.storm.phase, 'warning');
+
+  const { events: natural, state } = islandEventFixture();
+  const odds = natural.odds();
+  assert.equal(odds.baseChance, 0.78);
+  assert.ok(odds.outcomes.length > 1);
+  assert.ok(Math.abs(odds.outcomes.reduce((sum, entry) => sum + entry.chance, 0) - 0.78) < 1e-12);
+  assert.ok(natural.start('crates'));
+  assert.ok(natural.resolve(state.islandEvents.encounter.id, 'leave'));
+  assert.ok(!natural.odds().outcomes.some(entry => entry.title === 'Mystery Crate'));
+});
 
 test('shoreline crates are reachable and their six variants resolve once across saves', () => {
   for (let variant = 0; variant < 6; variant++) {
@@ -147,7 +176,7 @@ test('raft decisions respect housing, use all life stages, and keep rescued babi
   assert.equal(state.villagers.length, 2);
 });
 
-test('storms warn first, spare sheltered villagers, and hold danger during offline catch-up', () => {
+test('storms warn first, spare sheltered villagers, and wait while paused', () => {
   const { world, game, state } = islandEventFixture('hard');
   const camp = map.objects.find(object => object.type === 'campfire_site');
   const [safe, exposed] = state.villagers;
@@ -159,7 +188,6 @@ test('storms warn first, spare sheltered villagers, and hold danger during offli
   updateWorld(world, 19);
   assert.equal(state.islandEvents.storm.until, heldWarning);
   state.time.paused = false;
-  advanceOffline(world, 0, 20000);
   assert.equal(state.islandEvents.storm.phase, 'warning');
   assert.equal(exposed.needs.health, 100);
   assert.ok(runUntil(world, () => state.islandEvents.storm?.phase === 'active', 24));
@@ -180,7 +208,7 @@ test('storms warn first, spare sheltered villagers, and hold danger during offli
 test('island events respect tutorial and cooldown gates and change existing resources', () => {
   const { world, game } = makeWorld();
   assert.equal(game.islandEvents.start('crates'), false);
-  const { world: island, events, state } = islandEventFixture();
+  const { events, state } = islandEventFixture();
   const food = state.resources.food;
   assert.ok(events.start('spoilage'));
   const decision = state.islandEvents.decision.id;
@@ -199,8 +227,10 @@ test('island events respect tutorial and cooldown gates and change existing reso
   assert.ok(events.start('crates'));
   assert.equal(events.start('raft'), false);
   const expiry = state.islandEvents.encounter.expires;
-  advanceOffline(island, 0, 1000);
-  assert.equal(state.islandEvents.encounter.expires, expiry + 1);
+  const loaded = createWorld(assets);
+  assert.ok(restoreVillage(loaded, { state: structuredClone(state), savedAt: 1000 }));
+  startGameplay(loaded);
+  assert.equal(loaded.state.islandEvents.encounter.expires, expiry);
   const crate = state.islandEvents.encounter.id;
   assert.ok(events.resolve(crate, 'leave'));
   assert.equal(events.start('crates'), false);
@@ -311,6 +341,7 @@ test('legacy technology, completed landmarks, researcher XP and Tech Points surv
 test('Medicine II enables active treatment and Medicine III makes the same treatment stronger', () => {
   function treat(level) {
     const { world, game } = makeWorld();
+    world.state.worldFlags.light_campfire = true;
     const [healer, patient] = world.state.villagers;
     for (const member of [healer, patient]) game.setWorkPreference(member, 'rest');
     world.resources.add('knowledge', technologyCost('medicine', 2) + technologyCost('medicine', 3));
@@ -423,7 +454,7 @@ test('advanced technologies change the real harvest and waterfall work while ret
   resources.add('wood', 100);
   resources.add('stone', 100);
   assert.equal(game.research('farming', 2), null);
-  state.worldFlags.unblock_spring = state.worldFlags.restore_garden = true;
+  state.worldFlags.light_campfire = state.worldFlags.unblock_spring = state.worldFlags.restore_garden = true;
   state.crops = createFarmPlots(map);
   const crop = state.crops[0];
   assert.equal(buildingRequirement(state, 'fishing_dock'), 'Unlock Farming III in Research first.');
@@ -538,6 +569,8 @@ test('two new founders gather, study, farm, fish and reach monument restoration 
   }
 
   drop(forager, source(forager, 'berry_bush'));
+  gather('wood', 4);
+  landmark('light_campfire');
   gather('wood', construction.research_hut.wood);
   gather('stone', construction.research_hut.stone);
   const buildingTiles = map.buildingZones.filter(zone => zone.allowedBuildingTypes.includes('research_hut')).flatMap(zone => zone.tiles);
@@ -546,8 +579,6 @@ test('two new founders gather, study, farm, fish and reach monument restoration 
   drop(worker, hut, 'building');
   assert.ok(runUntil(world, () => hut.state === 'completed', 60));
   game.stop(worker);
-  gather('wood', 4);
-  landmark('light_campfire');
   gather('stone', 5);
   landmark('unblock_spring');
   purchase('medicine', 2);
@@ -596,6 +627,7 @@ test('two new founders gather, study, farm, fish and reach monument restoration 
 });
 
 function buildQuick(world, game, type, around = { x: 25, y: 40 }) {
+  world.state.worldFlags.light_campfire = true;
   const tiles = Array.from({ length: map.meta.width * map.meta.height }, (_, i) =>
     ({ x: i % map.meta.width, y: Math.floor(i / map.meta.width) }));
   tiles.sort((a, b) => (Math.abs(a.x - around.x) + Math.abs(a.y - around.y))
@@ -1048,6 +1080,7 @@ test('QOL: placeable paths speed up villagers, move building is free, destroy re
 
   // Place and remove custom path tile
   const { world, game } = makeWorld('medium');
+  world.state.worldFlags.light_campfire = true;
   world.resources.add('wood', 10);
   const pathTile = { ...world.state.villagers[0].tile };
   assert.equal(game.togglePath(pathTile), null);

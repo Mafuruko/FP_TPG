@@ -1,7 +1,7 @@
 import { describeInteraction } from './assets.js';
 import { buildAuronSequence } from './auron-dialogue.js';
 import { tileToWorld } from './geometry.js';
-import { construction, landmarks } from './progression.js';
+import { collectionHutIssue, construction, landmarks } from './progression.js';
 import { legacyTechnology, technologies, technologyCost, technologyLevel, technologyPurchases } from './technology.js';
 import { skillProgress, villagerSkills } from './villagers.js';
 
@@ -189,29 +189,14 @@ function researchObjective(world) {
 
 export const STORY_CHAPTERS = [
   {
-    id: 'ch_research_hut', number: 1, title: 'Build a Research Hut', shortTitle: 'The First Workshop',
-    icon: 'research', guideId: 'research', landmarkId: null,
-    summary: 'Build the Research Hut first to begin earning Tech Points.',
-    howTo: 'Gather 10 Wood and 5 Stone, place the Research Hut from Buildings, then assign an adult to build it.',
-    isComplete: ({ state }) => hasCompletedBuilding(state, 'research_hut'),
-    steps: ({ state }) => {
-      const site = state.buildings.find(building => building.type === 'research_hut');
-      return [...Object.entries(construction.research_hut).map(([key, amount]) => ({
-        label: key === 'wood' ? 'Wood' : 'Stone', done: Boolean(site) || state.resources[key] >= amount,
-        progress: site ? 'Committed' : `${Math.min(amount, state.resources[key])}/${amount}`,
-      })), { label: 'Research Hut', done: hasCompletedBuilding(state, 'research_hut'), progress: site ? `${site.progress * 25}%` : 'Place' }];
-    },
-    resolveTarget: researchObjective,
-  },
-  {
     id: 'ch1_campfire',
-    number: 2,
+    number: 1,
     title: 'Light the Campfire',
-    shortTitle: 'Spark of Survival',
+    shortTitle: 'Light the Campfire First',
     icon: 'work',
     guideId: 'campfire',
     landmarkId: 'light_campfire',
-    summary: 'Gather 4 Wood and light the stone campfire ring.',
+    summary: 'Light the campfire to unlock construction.',
     howTo: 'Drag an adult onto a tree (4 Wood), then drop them on the stone ring.',
     isComplete: ({ state }) => Boolean(state.worldFlags.light_campfire),
     steps: ({ state }) => [
@@ -225,6 +210,21 @@ export const STORY_CHAPTERS = [
       }
       return { position: landmarkAnchor(world, 'light_campfire'), zoom: 2.55, label: 'Drop Adult Here (Campfire)', kind: 'landmark', id: 'light_campfire', dragFrom: 'adult' };
     },
+  },
+  {
+    id: 'ch_research_hut', number: 2, title: 'Build a Research Hut', shortTitle: 'The First Workshop',
+    icon: 'research', guideId: 'research', landmarkId: null,
+    summary: 'Build a Research Hut to begin earning Tech Points.',
+    howTo: 'Gather 10 Wood and 5 Stone, place the Research Hut from Buildings, then assign an adult to build it.',
+    isComplete: ({ state }) => hasCompletedBuilding(state, 'research_hut'),
+    steps: ({ state }) => {
+      const site = state.buildings.find(building => building.type === 'research_hut');
+      return [...Object.entries(construction.research_hut).map(([key, amount]) => ({
+        label: key === 'wood' ? 'Wood' : 'Stone', done: Boolean(site) || state.resources[key] >= amount,
+        progress: site ? 'Committed' : `${Math.min(amount, state.resources[key])}/${amount}`,
+      })), { label: 'Research Hut', done: hasCompletedBuilding(state, 'research_hut'), progress: site ? `${site.progress * 25}%` : 'Place' }];
+    },
+    resolveTarget: researchObjective,
   },
   {
     id: 'ch2_spring',
@@ -842,18 +842,18 @@ export const FEATURE_GUIDES = [
   },
   {
     id: 'collection',
-    title: 'Rare Collectibles',
+    title: 'Collectibles',
     icon: 'book',
     summary: 'Discover all 25 shells, minerals, artifacts, and butterflies.',
     steps: [
-      'Spot sparkling items across beaches, clearings, gardens, and caves.',
-      'Drop an eligible villager onto a sparkle to log it in your Collection Book.',
+      'Light the campfire and look for a shell near the beach.',
+      'Build a Collection Hut, then drop a villager onto a find to add it to your Collection Book.',
       'Weather, nightfall, and restored landmarks reveal rare finds.',
     ],
-    actionHint: 'Open Collection Book to view rarity and habitat hints.',
+    actionHint: 'Open Finds for the Collection Hut and habitat hints.',
     resolveTarget: world => {
       const find = world.state.activeCollectibles[0];
-      return find ? { position: { ...find.position }, zoom: 2.8, label: 'Active Collectible' } : null;
+      return find ? { position: { ...find.position }, zoom: 2.8, label: collectionHutIssue(world.state) ? 'Shell near camp' : 'Active Collectible' } : null;
     },
   },
   {
@@ -981,7 +981,7 @@ export function buildEventSequence(eventId, payload, world) {
   if (eventId === 'intro_arrival' || eventId.startsWith('tutorial_')) {
     return buildAuronSequence(eventId, {
       camp: campPos, village: villagePos, wood: findNearestResource(world, 'wood')?.position,
-      stone: findNearestResource(world, 'stone')?.position, hut: researchHutTarget(world)?.position,
+      hut: researchHutTarget(world)?.position,
       food: (findNearestResource(world, 'food', 'berry_bush') ?? findNearestResource(world, 'food'))?.position,
     });
   }
@@ -1134,7 +1134,15 @@ export function buildEventSequence(eventId, payload, world) {
           beaconLabel: reveal.doneTitle,
         },
       ];
-      if (reveal.nextLandmarkId) {
+      if (puzzleId === 'light_campfire' && !hasCompletedBuilding(world.state, 'research_hut')) {
+        const target = researchObjective(world);
+        beats.push({
+          title: 'Next: Build a Research Hut', icon: 'research',
+          text: 'Gather 10 Wood and 5 Stone, then place a Research Hut from Buildings.',
+          focus: target.position, zoom: target.zoom, beaconLabel: target.label, dragFrom: target.dragFrom,
+          action: { label: 'Buildings', type: 'open-menu', arg: 'buildings' },
+        });
+      } else if (reveal.nextLandmarkId) {
         beats.push({
           title: reveal.nextTitle,
           icon: 'curious',
@@ -1154,8 +1162,7 @@ export function buildEventSequence(eventId, payload, world) {
           action: { label: 'Open Challenges', type: 'open-menu', arg: 'achievements' },
         });
       }
-      return { id: `landmark_${puzzleId}`, tone: 'milestone', mode: 'guide', beats,
-        followUp: puzzleId === 'light_campfire' ? 'tutorial_shelter' : undefined };
+      return { id: `landmark_${puzzleId}`, tone: 'milestone', mode: 'guide', beats };
     }
 
     case 'feature_research': {

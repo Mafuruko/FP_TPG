@@ -204,7 +204,7 @@ function birdStep(world, entity, asset, canLand, dt) {
 
 export function updateBird(world, entity, asset, canLand, elapsed) {
   if (!initializeBird(world, entity, asset, canLand)) return;
-  // Offline catch-up and faster simulation speeds may supply larger deltas.
+  // Faster simulation speeds may supply larger deltas.
   const steps = Math.ceil(elapsed * 60);
   const dt = elapsed / steps;
   for (let step = 0; step < steps; step++) {

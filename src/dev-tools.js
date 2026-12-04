@@ -4,6 +4,22 @@ import { applyTechnologyLevel, technologies } from './technology.js';
 import { initializeVillagerProgress, initializeVillagerQuirks, SKILL_CONFIG, villagerSkills } from './villagers.js';
 import { ensureStoryState, STORY_CONFIG } from './story.js';
 import { initializeSurvival, phaseDuration, survival } from './survival.js';
+import { islandEventTestOptions } from './island-events.js';
+
+export const DEV_EVENTS_PAGE = 3;
+
+export function createDevUnlockInput() {
+  let letters = '';
+  let lastKeyAt = -Infinity;
+  return (key, time) => {
+    if (time - lastKeyAt > 2000 || !/^[a-z]$/i.test(key)) letters = '';
+    lastKeyAt = time;
+    if (/^[a-z]$/i.test(key)) letters = (letters + key.toLowerCase()).slice(-5);
+    if (letters !== 'cheat') return false;
+    letters = '';
+    return true;
+  };
+}
 
 export const DEV_CONFIG = {
   resourceBurst: 25,
@@ -144,6 +160,13 @@ export function runDevAction(actionId, world, view, hooks = {}, config = DEV_CON
   });
 
   switch (actionId) {
+    case 'event-test':
+      return world.gameplay.islandEvents.testEvent(hooks.selectedEvent?.());
+    case 'event-roll':
+      return world.gameplay.islandEvents.rollNow();
+    case 'event-journal':
+      hooks.openEventJournal?.();
+      return { ok: true };
     case 'time-dawn':
       world.climate.setClock(config.timePresets.dawn);
       return { ok: true, message: 'Dev: Clock set to Dawn (06:00).' };
@@ -447,14 +470,30 @@ export function renderDevActionsHtml(page = 0) {
     DEV_GROUPS.filter(g => g.id === 'villagers' || g.id === 'progression'),
     DEV_GROUPS.filter(g => g.id === 'story' || g.id === 'system'),
   ];
-  const safePage = Math.max(0, Math.min(pages.length - 1, page));
+  const safePage = Math.max(0, Math.min(DEV_EVENTS_PAGE, page));
   const groups = pages[safePage];
   return `<div class="pager-bar dev-subtabs">
       <button type="button" class="gu-btn ${safePage === 0 ? 'g' : 's'} pager-btn" data-dev-page="0">World</button>
       <button type="button" class="gu-btn ${safePage === 1 ? 'g' : 's'} pager-btn" data-dev-page="1">Village</button>
       <button type="button" class="gu-btn ${safePage === 2 ? 'g' : 's'} pager-btn" data-dev-page="2">Story &amp; Wipe</button>
+      <button type="button" class="gu-btn ${safePage === DEV_EVENTS_PAGE ? 'g' : 's'} pager-btn" data-dev-page="${DEV_EVENTS_PAGE}">Island Events</button>
     </div>
-    ${groups.map(group => `
+    ${safePage === DEV_EVENTS_PAGE ? `
+      <section class="dev-group">
+        <label for="dev-event-choice">Test an event</label>
+        <select class="gu-in" id="dev-event-choice">${islandEventTestOptions.map(({ id, title }) =>
+          `<option value="${id}">${title}</option>`).join('')}</select>
+        <div class="dev-btn-grid">
+          <button type="button" class="gu-btn g dev-btn" data-dev="event-test">Trigger Event</button>
+          <button type="button" class="gu-btn s dev-btn" data-dev="event-roll">Roll Normally</button>
+          <button type="button" class="gu-btn s dev-btn" data-dev="event-journal">Event Journal</button>
+        </div>
+        <p class="dev-note">Test events use the current island and skip day and cooldown requirements.</p>
+        <details class="profile-details">
+          <summary>Next event and odds</summary>
+          <div id="dev-event-odds"></div>
+        </details>
+      </section>` : groups.map(group => `
     <div class="dev-group">
       <h4>${group.title}</h4>
       <div class="dev-btn-grid">

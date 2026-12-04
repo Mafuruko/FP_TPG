@@ -64,46 +64,30 @@ const intro = [
   ['surprised', 'One… two. Two strangers. That is a very small invasion.'],
   ['thinking', 'Hold on. You can hear me? The two on the beach can’t. My name is Auron. I look after this island, when it lets me.'],
   ['sad', 'I used to keep its fires lit. These days I can barely warm a pebble. I could use your help.'],
-  ['proud', 'Guide the two survivors. A village has to start somewhere. This one starts with supper.'],
+  ['proud', 'Guide the two survivors. A village has to start somewhere. Let’s light the campfire first.'],
 ];
 
-export function buildAuronSequence(id, { food, wood, stone, camp, hut, village } = {}) {
+export function buildAuronSequence(id, { food, wood, camp, hut, village } = {}) {
   switch (id) {
     case 'intro_arrival': return {
-      id, mode: 'story', pauseWorld: true, followUp: 'tutorial_food', followOnSkip: true,
+      id, mode: 'story', pauseWorld: true, followUp: 'tutorial_campfire', followOnSkip: true,
       beats: intro.map(([expression, text], index) => ({
         title: 'The Island Awakens', expression, text,
         focus: index === 0 ? camp : index === 2 ? village : undefined,
       })),
     };
-    case 'tutorial_food': return {
-      id, mode: 'guide', followUp: 'tutorial_resources',
-      beats: [{
-        title: 'Something to Eat', expression: 'happy', icon: 'hunger',
-        text: 'Those berries look promising. Drop one of the villagers by the bush and let them bring supper back to camp.',
-        focus: food || camp, beaconLabel: 'Gather Berries', dragFrom: 'adult',
-        waitFor: w => w.state.villagers.some(v => v.preferredJob?.job === 'gather' || v.work?.job === 'gather'),
-      }],
-    };
-    case 'tutorial_resources': return {
+    case 'tutorial_campfire': return {
       id, mode: 'guide',
       beats: [{
-        title: 'Build a Research Hut', expression: 'thinking', icon: 'work',
-        text: 'Chop 10 Wood and mine 5 Stone for the Research Hut. It should be your first building.',
-        focus: wood || camp, beaconLabel: 'Chop Wood', dragFrom: 'adult',
+        title: 'Gather 4 Wood', expression: 'thinking', icon: 'work',
+        text: 'Drop an adult onto a tree. Wait for them to bring 4 Wood back to camp.',
+        focus: wood || camp, beaconLabel: 'Gather Wood', dragFrom: 'adult',
+        waitFor: w => w.state.resources.wood >= 4 || w.state.worldFlags.light_campfire,
       }, {
-        title: 'A Place to Study', expression: 'happy', icon: 'research',
-        text: 'Place the Research Hut from Buildings. Drop an adult on the foundation to build it, then send them back to study.',
-        focus: stone || village, beaconLabel: 'Gather Stone for the Hut',
-        action: { type: 'open-menu', arg: 'buildings', label: 'Buildings' },
-      }],
-    };
-    case 'tutorial_shelter': return {
-      id, mode: 'guide',
-      beats: [{
-        title: 'A Roof Overhead', expression: 'smug', icon: 'build',
-        text: 'Place a House from Buildings, then send an adult to build it. Rain has a terrible sense of timing.',
-        action: { type: 'open-menu', arg: 'buildings', label: 'Buildings' },
+        title: 'Light the Campfire', expression: 'happy', icon: 'build',
+        text: 'Drop an adult on the stone ring to light it. Then you can start building the village.',
+        focus: camp, beaconLabel: 'Light the Campfire', dragFrom: 'adult',
+        waitFor: w => w.state.worldFlags.light_campfire,
       }],
     };
     case 'tutorial_care': return {
